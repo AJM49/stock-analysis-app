@@ -5,6 +5,8 @@ from controllers.stock_controller import (
     refresh_daily_prices,
 )
 from core.price_freshness import latest_dated_close
+from services.sec_cash_flow_service import load_aapl_cash_flow, refresh_aapl_cash_flow
+from valuation.sec_cash_flow import AAPL_TICKER
 from core.provider_errors import is_provider_quota_error
 from core.user_messages import get_user_safe_app_error
 from core.user_messages import get_user_safe_market_data_error
@@ -326,7 +328,22 @@ try:
     if price_status == "Historical close":
         render_valuation_unavailable(reason="The latest close is historical.")
     else:
-        render_cached_valuation_research(ticker, current_price)
+        sec_cash_flow = None
+        if ticker == AAPL_TICKER:
+            if st.button(
+                "Refresh AAPL SEC cash-flow data",
+                help="Checks SEC filings without using the Alpha Vantage quota.",
+                disabled=cache_only_mode,
+            ):
+                sec_cash_flow, sec_message = refresh_aapl_cash_flow(close_date)
+                if sec_cash_flow is None or "could not" in sec_message:
+                    st.warning(sec_message)
+                else:
+                    st.success(sec_message)
+            if sec_cash_flow is None:
+                sec_cash_flow = load_aapl_cash_flow(close_date)
+        render_cached_valuation_research(ticker, current_price, price_date=close_date,
+                                         sec_cash_flow=sec_cash_flow)
 
     render_technical_indicators(
         history,

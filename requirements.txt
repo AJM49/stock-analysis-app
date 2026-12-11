@@ -1,3 +1,4 @@
+# Rebuild Streamlit when shipping SEC filing support.
 # Psycopg 3 is required by the deployed PostgreSQL connection.
 streamlit
 pandas

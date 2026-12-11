@@ -707,6 +707,25 @@ def ensure_company_profile_valuation_columns() -> None:
                     )
 
 
+class SecCashFlowCache(Base):
+    __tablename__ = "sec_cash_flow_cache"
+
+    ticker = Column(String(12), primary_key=True)
+    snapshot_json = Column(Text, nullable=False)
+
+
+def read_sec_cash_flow_snapshot(ticker: str) -> str | None:
+    with get_database_session() as session:
+        row = session.get(SecCashFlowCache, ticker)
+        return row.snapshot_json if row else None
+
+
+def save_sec_cash_flow_snapshot(ticker: str, snapshot_json: str) -> None:
+    with get_database_session() as session:
+        session.merge(SecCashFlowCache(ticker=ticker, snapshot_json=snapshot_json))
+        session.commit()
+
+
 def init_database():
     Base.metadata.create_all(bind=engine)
     ensure_company_profile_valuation_columns()
