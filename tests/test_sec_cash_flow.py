@@ -1,5 +1,6 @@
 import json
-from datetime import date
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -11,6 +12,11 @@ from services import sec_cash_flow_service as service
 from ui import valuation_views as views
 from valuation.integration import CachedValuationResult
 from valuation.sec_cash_flow import AAPL_VERIFIED_10K, select_aapl_cash_flow
+from valuation.sec_import import SecImport
+from scripts import import_sec_cash_flow as cli
+
+import pytest
+import requests
 
 
 def _company_facts():
@@ -48,20 +54,50 @@ def test_stale_snapshot_does_not_calculate():
     assert not AAPL_VERIFIED_10K.usable_on(date(2026, 10, 28))
 
 
-def test_sec_cache_round_trip_on_fresh_sqlite(monkeypatch):
+def test_reviewed_file_round_trip_older_and_failed_import_keep_neon_unchanged(monkeypatch, tmp_path):
     engine = create_engine("sqlite://")
     database.Base.metadata.create_all(engine)
     monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
-    monkeypatch.setattr(service, "_request_aapl_company_facts", lambda: (_company_facts(), None))
-    assert service.load_aapl_cash_flow(date(2026, 12, 10)) == AAPL_VERIFIED_10K
-    assert not database.seed_sec_cash_flow_snapshot("AAPL", "{}")
-    assert json.loads(database.read_sec_cash_flow_snapshot("AAPL"))["shares"] == 14_532_182_000
-    snapshot, message = service.refresh_aapl_cash_flow(date(2026, 12, 10))
-    assert snapshot == AAPL_VERIFIED_10K
-    assert "saved" in message
-    assert json.loads(database.read_sec_cash_flow_snapshot("AAPL"))["shares"] == 14_532_182_000
-    assert service.load_aapl_cash_flow(date(2026, 12, 10)).from_cache
+    path = tmp_path / "aapl_cash_flow.json"
+    before = SecImport(date(2026, 12, 10), datetime(2026, 12, 11, tzinfo=UTC), AAPL_VERIFIED_10K)
+    path.write_text(json.dumps(before.export()))
+    monkeypatch.setattr(service, "ARTIFACT_PATH", path)
+    assert service.load_aapl_cash_flow(before.price_date) == AAPL_VERIFIED_10K
+    saved = database.read_sec_cash_flow_snapshot("AAPL")
+    assert json.loads(saved)["snapshot"]["shares"] == 14_532_182_000
+    assert service.load_aapl_cash_flow(before.price_date).imported_at is not None
+    assert service.import_reviewed_snapshot(before) == "unchanged"
+    older = replace(before, snapshot=replace(before.snapshot, period_end="2026-08-01"))
+    assert service.import_reviewed_snapshot(older) == "older_or_conflicting"
+    path.write_text("not valid JSON")
+    assert service.load_aapl_cash_flow(before.price_date).from_cache
+    assert database.read_sec_cash_flow_snapshot("AAPL") == saved
     engine.dispose()
+
+
+def test_cli_failure_and_duplicates_do_not_change_an_existing_artifact(monkeypatch, tmp_path):
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return _company_facts()
+
+    monkeypatch.setattr(cli.requests, "get", lambda *_, **__: Response())
+    output = tmp_path / "aapl.json"
+    args = date(2026, 12, 10), "StockAnalysisApp contact@example.com", output
+    assert "Prepared" in cli.run_import(*args)
+    verified = output.read_bytes()
+    assert "Unchanged" in cli.run_import(*args)
+    assert output.read_bytes() == verified
+
+    def fail(*_, **__):
+        raise requests.HTTPError("Forbidden")
+
+    monkeypatch.setattr(cli.requests, "get", fail)
+    with pytest.raises(requests.HTTPError):
+        cli.run_import(*args)
+    assert output.read_bytes() == verified
 
 
 def test_sec_yield_stays_available_when_pe_fundamentals_are_stale(monkeypatch):

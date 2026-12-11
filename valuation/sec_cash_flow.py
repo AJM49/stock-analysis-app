@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 import re
 
@@ -23,6 +23,7 @@ class CashFlowSnapshot:
     filed: str
     accessions: tuple[str, ...]
     from_cache: bool = field(default=False, compare=False)
+    imported_at: datetime | None = field(default=None, compare=False)
 
     @property
     def free_cash_flow(self) -> int:
@@ -31,6 +32,7 @@ class CashFlowSnapshot:
     def as_dict(self) -> dict:
         result = asdict(self)
         del result["from_cache"]
+        del result["imported_at"]
         return result
 
     def usable_on(self, price_date: date) -> bool:

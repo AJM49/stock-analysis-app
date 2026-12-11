@@ -735,10 +735,16 @@ def seed_sec_cash_flow_snapshot(ticker: str, snapshot_json: str) -> bool:
     return True
 
 
-def save_sec_cash_flow_snapshot(ticker: str, snapshot_json: str) -> None:
+def replace_sec_cash_flow_snapshot_if_unchanged(
+    ticker: str, prior_json: str, snapshot_json: str,
+) -> bool:
+    """Use optimistic locking so a concurrent newer import is never clobbered."""
     with get_database_session() as session:
-        session.merge(SecCashFlowCache(ticker=ticker, snapshot_json=snapshot_json))
+        rows_updated = session.query(SecCashFlowCache).filter_by(
+            ticker=ticker, snapshot_json=prior_json
+        ).update({SecCashFlowCache.snapshot_json: snapshot_json})
         session.commit()
+        return rows_updated == 1
 
 
 def init_database():

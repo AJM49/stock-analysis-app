@@ -63,6 +63,10 @@ def render_valuation_result(
         )
         if sec_cash_flow.from_cache:
             st.caption("SEC cash-flow snapshot stored in Neon.")
+            if sec_cash_flow.imported_at is not None:
+                st.caption(f"Last successful SEC import: {_format_timestamp(sec_cash_flow.imported_at)}.")
+        else:
+            st.caption("Using the verified SEC filing snapshot bundled with this release.")
         st.caption(
             f"Operating cash flow: ${sec_cash_flow.operating_cash_flow / 1e9:,.3f}B | "
             f"Capital spending (PP&E): ${sec_cash_flow.capital_spending / 1e9:,.3f}B | "

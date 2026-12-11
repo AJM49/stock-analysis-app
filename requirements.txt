@@ -1,3 +1,4 @@
+# SEC statements are fetched by the standalone importer.
 # V1.3 uses the deployed PostgreSQL driver for the SEC snapshot cache.
 # Psycopg 3 is required by the deployed PostgreSQL connection.
 streamlit

@@ -1,71 +1,74 @@
-"""Load/save the SEC cash-flow research snapshot without using market-data quota."""
+"""Ingest reviewed, bundled SEC artifacts in Neon; no SEC requests from Streamlit."""
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 import json
+import logging
+from pathlib import Path
 
-import requests
-import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import (
-    read_sec_cash_flow_snapshot, save_sec_cash_flow_snapshot, seed_sec_cash_flow_snapshot,
+    read_sec_cash_flow_snapshot, replace_sec_cash_flow_snapshot_if_unchanged,
+    seed_sec_cash_flow_snapshot,
 )
-from valuation.sec_cash_flow import (
-    AAPL_TICKER, AAPL_URL, AAPL_VERIFIED_10K, CashFlowSnapshot, select_aapl_cash_flow,
-)
+from valuation.sec_cash_flow import AAPL_TICKER, AAPL_VERIFIED_10K, CashFlowSnapshot
+from valuation.sec_import import SecImport, parse_snapshot, read_sec_import
 
-SEC_HEADERS = {
-    "User-Agent": "StockAnalysisApp AJM49@users.noreply.github.com",
-    "Accept": "application/json",
-}
+ARTIFACT_PATH = Path(__file__).resolve().parents[1] / "data/sec/aapl_cash_flow.json"
+logger = logging.getLogger(__name__)
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def _request_aapl_company_facts() -> tuple[dict | None, str | None]:
-    try:
-        response = requests.get(AAPL_URL, headers=SEC_HEADERS, timeout=(5, 12))
-        response.raise_for_status()
-        data = response.json()
-        if isinstance(data, dict):
-            return data, None
-        return None, "SEC EDGAR returned an unexpected format."
-    except requests.HTTPError as error:
-        status = error.response.status_code if error.response is not None else None
-        return None, f"SEC EDGAR refresh unavailable (HTTP {status})." if status else "SEC EDGAR returned an HTTP error."
-    except requests.Timeout:
-        return None, "SEC EDGAR refresh timed out."
-    except (requests.RequestException, ValueError):
-        return None, "SEC EDGAR did not respond with usable data."
+def _decode_snapshot(raw: str) -> CashFlowSnapshot:
+    data = json.loads(raw)
+    if "snapshot" not in data:  # Older releases stored the flat snapshot.
+        return replace(parse_snapshot(data), from_cache=True)
+    snapshot = parse_snapshot(data["snapshot"])
+    imported_at = datetime.fromisoformat(data["imported_at"])
+    if imported_at.tzinfo is None or imported_at > datetime.now(UTC):
+        raise ValueError("Invalid last import timestamp")
+    return replace(snapshot, from_cache=True, imported_at=imported_at)
 
 
-def refresh_aapl_cash_flow(price_date: date) -> tuple[CashFlowSnapshot | None, str]:
-    payload, error = _request_aapl_company_facts()
-    if payload is None:
-        return None, error or "SEC EDGAR did not respond with usable data."
-    snapshot = select_aapl_cash_flow(payload, price_date)
-    if snapshot is None:
-        return None, "The SEC feed did not contain a complete, date-matched cash-flow record."
-    try:
-        save_sec_cash_flow_snapshot(AAPL_TICKER, json.dumps(snapshot.as_dict()))
-    except SQLAlchemyError:
-        return snapshot, "SEC data loaded, but the app could not save it to the cache."
-    return replace(snapshot, from_cache=True), "SEC cash-flow snapshot saved."
+def import_reviewed_snapshot(artifact: SecImport) -> str:
+    """Save a verified newer filing, or add provenance to an identical legacy row."""
+    incoming = artifact.snapshot
+    data = json.dumps({
+        "snapshot": incoming.as_dict(),
+        "imported_at": datetime.now(UTC).isoformat(),
+        "fetched_at": artifact.fetched_at.isoformat(),
+    })
+    for _ in range(3):
+        existing_json = read_sec_cash_flow_snapshot(AAPL_TICKER)
+        if existing_json is None:
+            if seed_sec_cash_flow_snapshot(AAPL_TICKER, data):
+                return "saved"
+            continue
+        existing = _decode_snapshot(existing_json)
+        if existing == incoming:
+            if existing.imported_at is not None:
+                return "unchanged"
+        elif (incoming.period_end, incoming.filed) <= (existing.period_end, existing.filed):
+            return "older_or_conflicting"
+        if replace_sec_cash_flow_snapshot_if_unchanged(AAPL_TICKER, existing_json, data):
+            return "saved"
+    return "concurrent_update"
 
 
 def load_aapl_cash_flow(price_date: date) -> CashFlowSnapshot | None:
     snapshots = [AAPL_VERIFIED_10K]
     try:
-        data = read_sec_cash_flow_snapshot(AAPL_TICKER)
-        if not data and AAPL_VERIFIED_10K.usable_on(price_date):
-            seed_sec_cash_flow_snapshot(AAPL_TICKER, json.dumps(AAPL_VERIFIED_10K.as_dict()))
-            data = read_sec_cash_flow_snapshot(AAPL_TICKER)
-        if data:
-            record = json.loads(data)
-            record["accessions"] = tuple(record["accessions"])
-            snapshot = CashFlowSnapshot(**record)
-            if snapshot.usable_on(price_date):
-                snapshots.append(replace(snapshot, from_cache=True))
-    except (SQLAlchemyError, KeyError, ValueError, TypeError):
-        pass
-    eligible = [snapshot for snapshot in snapshots if snapshot.usable_on(price_date)]
-    return max(eligible, key=lambda s: (s.period_end, s.filed, s.from_cache), default=None)
+        artifact = read_sec_import(ARTIFACT_PATH)
+        if artifact.snapshot.usable_on(price_date):
+            import_reviewed_snapshot(artifact)
+    except (SQLAlchemyError, OSError, KeyError, ValueError, TypeError) as error:
+        logger.warning("Reviewed SEC cash-flow import unavailable: %s", type(error).__name__)
+
+    try:
+        raw = read_sec_cash_flow_snapshot(AAPL_TICKER)
+        if raw:
+            snapshots.append(_decode_snapshot(raw))
+    except (SQLAlchemyError, KeyError, ValueError, TypeError) as error:
+        logger.warning("Saved SEC cash-flow snapshot unavailable: %s", type(error).__name__)
+
+    usable = [snapshot for snapshot in snapshots if snapshot.usable_on(price_date)]
+    return max(usable, key=lambda s: (s.period_end, s.filed, s.from_cache), default=None)
