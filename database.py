@@ -13,6 +13,7 @@ from sqlalchemy import String
 from sqlalchemy import Text
 from sqlalchemy import create_engine
 from sqlalchemy import inspect
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
@@ -1179,50 +1180,56 @@ def clear_market_data_cache_for_ticker(ticker):
     finally:
         session.close()
 def get_market_data_cache_summary():
-    session = get_database_session()
-
-    try:
-        rows = session.query(MarketDataCache).all()
-
-        if not rows:
+    """Return one summary row per ticker, with aggregation performed in SQL."""
+    with get_database_session() as session:
+        try:
+            rows = (
+                session.query(
+                    MarketDataCache.ticker,
+                    func.count(MarketDataCache.id).label("row_count"),
+                    func.min(MarketDataCache.price_date).label("oldest_date"),
+                    func.max(MarketDataCache.price_date).label("newest_date"),
+                    func.max(MarketDataCache.fetched_at).label("last_fetched"),
+                )
+                .group_by(MarketDataCache.ticker)
+                .order_by(MarketDataCache.ticker)
+                .all()
+            )
+            return [dict(row._mapping) for row in rows]
+        except Exception:
             return []
 
-        summary = {}
 
-        for row in rows:
-            ticker = row.ticker
-
-            if ticker not in summary:
-                summary[ticker] = {
-                    "ticker": ticker,
-                    "row_count": 0,
-                    "oldest_date": row.price_date,
-                    "newest_date": row.price_date,
-                    "last_fetched": row.fetched_at,
-                }
-
-            summary[ticker]["row_count"] += 1
-
-            if row.price_date < summary[ticker]["oldest_date"]:
-                summary[ticker]["oldest_date"] = row.price_date
-
-            if row.price_date > summary[ticker]["newest_date"]:
-                summary[ticker]["newest_date"] = row.price_date
-
-            current_last_fetched = summary[ticker]["last_fetched"]
-
-            if current_last_fetched is None:
-                summary[ticker]["last_fetched"] = row.fetched_at
-            elif row.fetched_at and row.fetched_at > current_last_fetched:
-                summary[ticker]["last_fetched"] = row.fetched_at
-
-        return list(summary.values())
-
-    except Exception:
-        return []
-
-    finally:
-        session.close()
+def get_latest_cached_closes(tickers, *, through_date):
+    """Load one valid daily close per requested ticker using a single query."""
+    symbols = sorted({ticker.strip().upper() for ticker in tickers if ticker.strip()})
+    if not symbols:
+        return {}
+    with get_database_session() as session:
+        ranked = (
+            session.query(
+                MarketDataCache.ticker,
+                MarketDataCache.price_date,
+                MarketDataCache.close_price,
+                func.row_number().over(
+                    partition_by=MarketDataCache.ticker,
+                    order_by=(MarketDataCache.price_date.desc(), MarketDataCache.id.desc()),
+                ).label("price_rank"),
+            )
+            .filter(
+                MarketDataCache.ticker.in_(symbols),
+                MarketDataCache.price_date <= through_date,
+                MarketDataCache.close_price > 0,
+                MarketDataCache.close_price < float("inf"),
+            )
+            .subquery()
+        )
+        rows = (
+            session.query(ranked.c.ticker, ranked.c.price_date, ranked.c.close_price)
+            .filter(ranked.c.price_rank == 1)
+            .all()
+        )
+        return {row.ticker: (row.close_price, row.price_date) for row in rows}
 
 
 def delete_portfolio_position(position_id):

@@ -1,6 +1,13 @@
-import pandas as pd
+from datetime import UTC, datetime
+import logging
 
-from core.price_freshness import latest_dated_close
+import pandas as pd
+from sqlalchemy.exc import SQLAlchemyError
+
+from core.price_freshness import describe_daily_close, latest_dated_close
+from database import get_latest_cached_closes
+
+logger = logging.getLogger(__name__)
 
 
 def get_cached_portfolio_close(ticker: str):
@@ -38,12 +45,24 @@ def build_portfolio_dataframe(portfolio_positions):
     if not portfolio_positions:
         return pd.DataFrame(portfolio_rows)
 
+    today = datetime.now(UTC).date()
+    try:
+        closes = get_latest_cached_closes(
+            [str(position.ticker) for position in portfolio_positions], through_date=today
+        )
+    except SQLAlchemyError as error:
+        logger.warning("Portfolio closes unavailable: %s", type(error).__name__)
+        closes = {}
+
     for position in portfolio_positions:
-        ticker = str(position.ticker).upper()
+        ticker = str(position.ticker).strip().upper()
         shares = float(position.shares or 0)
         buy_price = float(position.buy_price or 0)
 
-        current_price, price_date, recency = get_cached_portfolio_close(ticker)
+        cached = closes.get(ticker)
+        current_price, price_date, recency = (
+            describe_daily_close(*cached, today=today) if cached else (None, None, "Unavailable")
+        )
         price_status = "Missing" if current_price is None else recency
         cost_basis = shares * buy_price
         current_value = shares * current_price if current_price is not None else None

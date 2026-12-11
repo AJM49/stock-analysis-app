@@ -22,8 +22,14 @@ def latest_dated_close(
     prices = pd.DataFrame({"date": dates[valid], "close": closes[valid]})
     row = prices.sort_values("date", kind="stable").iloc[-1]
     trading_date = row["date"].date()
+    return describe_daily_close(float(row["close"]), trading_date, today=today)
+
+
+def describe_daily_close(
+    price: float, trading_date: date, *, today: date
+) -> tuple[float | None, date | None, str]:
     age = (today - trading_date).days
-    if age < 0:
+    if age < 0 or not isfinite(price) or price <= 0:
         return None, None, "Unavailable"
     status = "Recent daily close" if age <= MAX_RECENT_AGE_DAYS else "Historical close"
-    return float(row["close"]), trading_date, status
+    return price, trading_date, status

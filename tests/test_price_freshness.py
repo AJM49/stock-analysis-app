@@ -38,9 +38,8 @@ def test_invalid_prices_are_not_displayed(price):
 
 def test_missing_portfolio_prices_are_not_zero_or_a_loss(monkeypatch):
     rows = [SimpleNamespace(ticker=ticker, shares=2, buy_price=10) for ticker in ("AAPL", "MSFT")]
-    quotes = {"AAPL": (20, date(2026, 12, 10), "Recent daily close"),
-              "MSFT": (None, None, "Unavailable")}
-    monkeypatch.setattr(portfolio, "get_cached_portfolio_close", quotes.__getitem__)
+    quotes = {"AAPL": (20, date(2026, 12, 10))}
+    monkeypatch.setattr(portfolio, "get_latest_cached_closes", lambda *_, **__: quotes)
     result = portfolio.build_portfolio_dataframe(rows)
     assert portfolio.missing_portfolio_prices(result).tolist() == [False, True]
     assert pd.isna(result.at[1, "Current Value"])
