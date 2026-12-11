@@ -42,8 +42,7 @@ def render_valuation_result(result: CachedValuationResult) -> None:
     st.caption(f"Profile cache fetched: {_format_timestamp(result.profile_fetched_at)}")
     st.caption(
         "Price input: latest available daily close from the selected history. "
-        "Not a real-time quote. Price observation date and provider freshness "
-        "are not validated by this panel."
+        "See Data Confidence for the source and trading date. Not a real-time quote."
     )
     st.caption(
         "Profile cache age is checked against a seven-day limit. "

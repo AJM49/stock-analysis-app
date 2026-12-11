@@ -1,5 +1,9 @@
 import streamlit as st
-from controllers.stock_controller import load_stock_dashboard_data, refresh_daily_prices
+from controllers.stock_controller import (
+    load_stock_dashboard_data,
+    refresh_company_fundamentals,
+    refresh_daily_prices,
+)
 from core.price_freshness import latest_dated_close
 from core.provider_errors import is_provider_quota_error
 from core.user_messages import get_user_safe_app_error
@@ -265,6 +269,17 @@ try:
                 refresh_error, is_provider_quota_error(refresh_error)
             )
             st.warning(f"{ticker} refresh failed: {reason}")
+
+    if st.button(
+        f"Refresh {ticker} company fundamentals",
+        help="Requests the company overview separately from the daily price.",
+        disabled=cache_only_mode,
+    ):
+        fundamentals_error = refresh_company_fundamentals(ticker)
+        if fundamentals_error:
+            st.warning(f"{ticker} fundamentals refresh failed: {fundamentals_error}")
+        else:
+            st.success(f"{ticker} company fundamentals refreshed.")
 
     stock_result = load_stock_dashboard_data(ticker, period, cache_only=True)
     info = stock_result.info

@@ -89,3 +89,28 @@ def test_dashboard_keeps_cache_on_quota_and_flags_historical_valuation(monkeypat
     next(b for b in app.button if b.label == "Refresh AAPL daily prices").click().run()
     assert not app.exception and not app.error
     assert any("Source: Alpha Vantage | Trading date: 2026-12-02" in c.value for c in app.caption)
+
+
+def test_refresh_invalidates_selected_ticker_reads_only(monkeypatch):
+    request = Mock(return_value=(pd.DataFrame({"Close": [100]}), None))
+    latest = Mock()
+    monkeypatch.setattr(stock_controller, "get_stock_data", request)
+    monkeypatch.setattr(stock_controller, "get_current_price", latest)
+    stock_controller.refresh_daily_prices("AAPL", "6mo")
+    request.assert_called_once_with("AAPL", "6mo", force_refresh=True)
+    request.clear.assert_any_call("AAPL", "6mo", force_refresh=False, cache_only=True)
+    request.clear.assert_any_call("AAPL", cache_only=True)
+    assert all(call.args[0] == "AAPL" for call in request.clear.call_args_list)
+    latest.clear.assert_called_once_with("AAPL")
+
+
+def test_refresh_company_fundamentals_saves_valid_provider_overview(monkeypatch):
+    fetch = Mock(return_value=({"eps": 4.2}, None))
+    save = Mock(return_value=(True, "saved"))
+    monkeypatch.setattr(stock_controller, "fetch_alpha_vantage_company_overview", fetch)
+    monkeypatch.setattr(stock_controller, "save_company_profile_cache", save)
+    assert stock_controller.refresh_company_fundamentals("AAPL") is None
+    save.assert_called_once_with("AAPL", {"eps": 4.2})
+    fetch.return_value = ({}, "Company overview request timed out.")
+    assert stock_controller.refresh_company_fundamentals("AAPL") == "Company overview request timed out."
+    save.assert_called_once()
