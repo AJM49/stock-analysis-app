@@ -44,6 +44,7 @@ from ui_components import render_price_chart
 from ui_components import render_risk_dashboard
 from app_metadata import BUILD_LABEL
 from ui.portfolio_workspace import render_portfolio_workspace
+from ui.owner_access import is_owner, render_owner_access, require_owner
 
 st.set_page_config(
     page_title=APP_PAGE_TITLE,
@@ -55,8 +56,10 @@ init_database()
 st.title(APP_TITLE)
 st.caption(APP_CAPTION)
 
-database_status = get_database_status()
-st.sidebar.info("Database: " + database_status)
+owner_access = is_owner()
+render_owner_access()
+if owner_access:
+    st.sidebar.info("Database: " + get_database_status())
 workspace = st.sidebar.radio(
     "Workspace", ["Research", "Portfolio", "Diagnostics"], key="workspace"
 )
@@ -64,10 +67,13 @@ st.sidebar.caption(BUILD_LABEL)
 render_release_notes_panel()
 
 if workspace == "Portfolio":
+    require_owner()
     render_portfolio_workspace()
     st.stop()
 
 if workspace == "Diagnostics":
+    require_owner()
+    render_developer_status_panel(cache_only_mode=True)
     render_market_cache_panel()
     render_app_diagnostics_page(cache_only_mode=True)
     st.stop()
@@ -115,7 +121,8 @@ if not primary_is_valid:
 
 ticker = primary_result
 
-render_watchlist_sidebar(ticker)
+if owner_access:
+    render_watchlist_sidebar(ticker)
 
 
 st.divider()
@@ -126,8 +133,6 @@ try:
         value=True,
         help="Uncheck to enable a one-request refresh for the selected ticker.",
     )
-
-    render_developer_status_panel(cache_only_mode)
 
     refresh_requested = st.button(
         f"Refresh {ticker} daily prices",

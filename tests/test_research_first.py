@@ -9,6 +9,7 @@ from streamlit.testing.v1 import AppTest
 import database
 import services.market_data_service as market
 import ui.portfolio_workspace as portfolio_workspace
+import ui.owner_access as owner_access
 
 
 def test_one_grouped_cache_summary_and_one_batch_close_query(monkeypatch):
@@ -66,6 +67,7 @@ def test_research_never_loads_portfolio_history_or_provider_on_first_open(monkey
     portfolio.assert_not_called()
     prices.assert_not_called()
     profiles.assert_not_called()
+    monkeypatch.setattr(owner_access, "is_owner", lambda: True)
     next(w for w in app.radio if w.label == "Workspace").set_value("Portfolio").run()
     portfolio.assert_called_once()
 

@@ -3,6 +3,8 @@
 import pandas as pd
 import streamlit as st
 
+from ui.owner_access import render_owner_access, require_owner
+
 from database import get_active_paper_account
 from database import get_or_create_paper_account
 from database import get_paper_orders
@@ -37,6 +39,8 @@ st.set_page_config(
     layout="wide",
 )
 
+render_owner_access()
+require_owner()
 init_database()
 
 
