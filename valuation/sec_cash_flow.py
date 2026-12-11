@@ -1,7 +1,7 @@
 """As-of SEC Company Facts adapter for the AAPL, USD single-class pilot."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from math import isfinite
 import re
@@ -22,13 +22,16 @@ class CashFlowSnapshot:
     shares_date: str
     filed: str
     accessions: tuple[str, ...]
+    from_cache: bool = field(default=False, compare=False)
 
     @property
     def free_cash_flow(self) -> int:
         return self.operating_cash_flow - self.capital_spending
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        result = asdict(self)
+        del result["from_cache"]
+        return result
 
     def usable_on(self, price_date: date) -> bool:
         return (

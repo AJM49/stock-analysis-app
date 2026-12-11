@@ -61,6 +61,8 @@ def render_valuation_result(
             f"SEC EDGAR cash flow: 12 months ended {sec_cash_flow.period_end} | "
             f"Price date: {price_date} | Shares date: {sec_cash_flow.shares_date}."
         )
+        if sec_cash_flow.from_cache:
+            st.caption("SEC cash-flow snapshot stored in Neon.")
         st.caption(
             f"Operating cash flow: ${sec_cash_flow.operating_cash_flow / 1e9:,.3f}B | "
             f"Capital spending (PP&E): ${sec_cash_flow.capital_spending / 1e9:,.3f}B | "

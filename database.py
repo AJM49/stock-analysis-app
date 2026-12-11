@@ -13,6 +13,7 @@ from sqlalchemy import String
 from sqlalchemy import Text
 from sqlalchemy import create_engine
 from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 
@@ -718,6 +719,20 @@ def read_sec_cash_flow_snapshot(ticker: str) -> str | None:
     with get_database_session() as session:
         row = session.get(SecCashFlowCache, ticker)
         return row.snapshot_json if row else None
+
+
+def seed_sec_cash_flow_snapshot(ticker: str, snapshot_json: str) -> bool:
+    """Insert the audited baseline without replacing a newer SEC snapshot."""
+    with get_database_session() as session:
+        if session.get(SecCashFlowCache, ticker) is not None:
+            return False
+        session.add(SecCashFlowCache(ticker=ticker, snapshot_json=snapshot_json))
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return False
+    return True
 
 
 def save_sec_cash_flow_snapshot(ticker: str, snapshot_json: str) -> None:

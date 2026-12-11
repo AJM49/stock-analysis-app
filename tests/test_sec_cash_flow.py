@@ -52,12 +52,15 @@ def test_sec_cache_round_trip_on_fresh_sqlite(monkeypatch):
     engine = create_engine("sqlite://")
     database.Base.metadata.create_all(engine)
     monkeypatch.setattr(database, "SessionLocal", sessionmaker(bind=engine))
-    monkeypatch.setattr(service, "_request_aapl_company_facts", _company_facts)
+    monkeypatch.setattr(service, "_request_aapl_company_facts", lambda: (_company_facts(), None))
+    assert service.load_aapl_cash_flow(date(2026, 12, 10)) == AAPL_VERIFIED_10K
+    assert not database.seed_sec_cash_flow_snapshot("AAPL", "{}")
+    assert json.loads(database.read_sec_cash_flow_snapshot("AAPL"))["shares"] == 14_532_182_000
     snapshot, message = service.refresh_aapl_cash_flow(date(2026, 12, 10))
     assert snapshot == AAPL_VERIFIED_10K
     assert "saved" in message
     assert json.loads(database.read_sec_cash_flow_snapshot("AAPL"))["shares"] == 14_532_182_000
-    assert service.load_aapl_cash_flow(date(2026, 12, 10)) is not None
+    assert service.load_aapl_cash_flow(date(2026, 12, 10)).from_cache
     engine.dispose()
 
 
