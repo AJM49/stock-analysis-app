@@ -5,7 +5,7 @@ from typing import Any
 
 import pandas as pd
 
-from market_data import calculate_price_change
+from market_data import calculate_price_change, get_stock_data
 from market_data import is_provider_quota_error
 from market_data import load_stock_data
 from market_data import set_market_data_quota_limited
@@ -66,3 +66,11 @@ def load_stock_dashboard_data(
 
 def should_stop_for_error(result: StockLoadResult) -> bool:
     return result.error_message is not None
+
+
+def refresh_daily_prices(ticker: str, period: str) -> tuple[pd.DataFrame, str | None]:
+    """Refresh just the chosen ticker's daily history, not its fundamentals."""
+    history, error = get_stock_data(ticker, period, force_refresh=True)
+    if is_provider_quota_error(error):
+        set_market_data_quota_limited()
+    return history, error

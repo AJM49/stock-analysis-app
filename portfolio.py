@@ -1,28 +1,28 @@
 import pandas as pd
 
-def get_latest_price_for_ticker(ticker: str) -> float:
-    """Return latest cached close price for a ticker."""
+from core.price_freshness import latest_dated_close
+
+
+def get_cached_portfolio_close(ticker: str):
+    """Read a dated close from cache without calling the provider."""
     from services.market_data_service import get_stock_data
 
-    result = get_stock_data(ticker, cache_only=True)
+    history, _ = get_stock_data(ticker, cache_only=True)
+    return latest_dated_close(history)
 
-    if isinstance(result, tuple):
-        history = result[0]
-    else:
-        history = getattr(result, "history", None)
 
-    if history is None or history.empty:
-        return 0.0
+def get_latest_price_for_ticker(ticker: str) -> float:
+    """Return the latest cached close for legacy consumers."""
+    price, _, _ = get_cached_portfolio_close(ticker)
+    return price or 0.0
 
-    if "Close" not in history.columns:
-        return 0.0
 
-    latest_close = history["Close"].dropna()
-
-    if latest_close.empty:
-        return 0.0
-
-    return float(latest_close.iloc[-1])
+def missing_portfolio_prices(portfolio_df: pd.DataFrame) -> pd.Series:
+    if portfolio_df is None:
+        return pd.Series(dtype=bool)
+    if "Price Status" not in portfolio_df:
+        return pd.Series(False, index=portfolio_df.index)
+    return portfolio_df["Price Status"].eq("Missing")
 
 
 def empty_portfolio_dataframe():
@@ -43,21 +43,16 @@ def build_portfolio_dataframe(portfolio_positions):
         shares = float(position.shares or 0)
         buy_price = float(position.buy_price or 0)
 
-        current_price = get_latest_price_for_ticker(ticker)
-
-        if current_price > 0:
-            price_status = "Available"
-        else:
-            price_status = "Missing"
-
+        current_price, price_date, recency = get_cached_portfolio_close(ticker)
+        price_status = "Missing" if current_price is None else recency
         cost_basis = shares * buy_price
-        current_value = shares * current_price
-        gain_loss = current_value - cost_basis
-
-        if cost_basis > 0:
-            gain_loss_pct = (gain_loss / cost_basis) * 100
-        else:
-            gain_loss_pct = 0.0
+        current_value = shares * current_price if current_price is not None else None
+        gain_loss = current_value - cost_basis if current_value is not None else None
+        gain_loss_pct = (
+            (gain_loss / cost_basis) * 100
+            if gain_loss is not None and cost_basis > 0
+            else None
+        )
 
         portfolio_rows.append(
             {
@@ -67,6 +62,8 @@ def build_portfolio_dataframe(portfolio_positions):
                 "Cost Basis": cost_basis,
                 "Current Price": current_price,
                 "Price Status": price_status,
+                "Price Date": price_date.isoformat() if price_date is not None else None,
+                "Price Source": "Neon cache" if current_price is not None else None,
                 "Current Value": current_value,
                 "Gain/Loss": gain_loss,
                 "Gain/Loss %": gain_loss_pct,
@@ -80,7 +77,9 @@ def build_portfolio_dataframe(portfolio_positions):
 
     total_current_value = portfolio_df["Current Value"].sum()
 
-    if total_current_value > 0:
+    if missing_portfolio_prices(portfolio_df).any():
+        portfolio_df["Allocation %"] = float("nan")
+    elif total_current_value > 0:
         portfolio_df["Allocation %"] = (
             portfolio_df["Current Value"] / total_current_value
         ) * 100

@@ -1,9 +1,10 @@
 import streamlit as st
-from controllers.stock_controller import load_stock_dashboard_data
-from controllers.stock_controller import should_stop_for_error
+from controllers.stock_controller import load_stock_dashboard_data, refresh_daily_prices
+from core.price_freshness import latest_dated_close
+from core.provider_errors import is_provider_quota_error
 from core.user_messages import get_user_safe_app_error
 from core.user_messages import get_user_safe_market_data_error
-from core.app_logging import log_error, log_warning
+from core.app_logging import log_error
 
 from config import APP_CAPTION
 from config import APP_LAYOUT
@@ -19,11 +20,15 @@ from database import get_portfolio_snapshots
 from database import init_database
 from indicators import add_technical_indicators
 from market_data import calculate_price_change
-from market_data import clear_market_data_cache
 from market_data import load_stock_data
 from market_data import validate_ticker
 from controllers.portfolio_controller import build_portfolio_dashboard_data
 from ui_components import render_company_profile
+from ui.valuation_views import (
+    render_cached_valuation_research,
+    render_valuation_unavailable,
+)
+from portfolio import missing_portfolio_prices
 from ui.portfolio_views import render_portfolio_dashboard
 from ui.portfolio_views import render_portfolio_snapshot_history
 from ui.portfolio_views import render_portfolio_snapshot_export
@@ -45,7 +50,6 @@ from ui_components import render_developer_status_panel
 from ui_components import render_app_diagnostics_page
 from ui_components import render_market_cache_panel
 from ui_components import render_release_notes_panel
-from ui_components import render_selected_ticker_freshness
 from ui_components import render_price_chart
 from ui_components import render_risk_dashboard
 from app_metadata import APP_NAME, BUILD_LABEL, SPRINT_LABEL
@@ -96,14 +100,6 @@ show_recent_data = st.sidebar.checkbox(
     value=True,
     key="show_recent_data"
 )
-
-if st.sidebar.button(
-    "Refresh Market Data",
-    key="refresh_market_data"
-):
-    clear_market_data_cache()
-    st.sidebar.success("Market data cache cleared.")
-    st.rerun()
 
 primary_is_valid, primary_result = validate_ticker(ticker)
 
@@ -199,7 +195,8 @@ if snapshot_risk_notes_search.strip():
 
 snapshot_count = len(portfolio_snapshots) if portfolio_snapshots else 0
 
-render_latest_snapshot_status_panel(portfolio_df, portfolio_snapshots)
+if not missing_portfolio_prices(portfolio_df).any():
+    render_latest_snapshot_status_panel(portfolio_df, portfolio_snapshots)
 
 with st.expander("Portfolio Report Center", expanded=False):
     st.caption(
@@ -239,7 +236,7 @@ try:
     cache_only_mode = st.checkbox(
         "Use cached data only",
         value=True,
-        help="Prevents Alpha Vantage API calls and only reads from Neon cache.",
+        help="Uncheck to enable a one-request refresh for the selected ticker.",
     )
 
     render_developer_status_panel(cache_only_mode)
@@ -254,68 +251,49 @@ try:
         render_app_diagnostics_page(cache_only_mode)
         st.stop()
 
-    refresh_market_data = st.button(
-        "Refresh Market Data",
-        help="Uses one Alpha Vantage API request and updates the Neon cache.",
+    refresh_requested = st.button(
+        f"Refresh {ticker} daily prices",
+        help="Requests daily prices for this ticker only. Does not refresh fundamentals.",
         disabled=cache_only_mode,
     )
 
-    stock_result = load_stock_dashboard_data(
-        ticker,
-        period,
-        force_refresh=refresh_market_data,
-        cache_only=cache_only_mode,
-    )
+    fresh_history, refresh_error = (None, None)
+    if refresh_requested:
+        fresh_history, refresh_error = refresh_daily_prices(ticker, period)
+        if refresh_error:
+            reason = get_user_safe_market_data_error(
+                refresh_error, is_provider_quota_error(refresh_error)
+            )
+            st.warning(f"{ticker} refresh failed: {reason}")
 
+    stock_result = load_stock_dashboard_data(ticker, period, cache_only=True)
     info = stock_result.info
     history = stock_result.history
-    error_message = stock_result.error_message
-    price_change = stock_result.price_change
-    price_change_pct = stock_result.price_change_pct
+    source = "Neon cache"
+    if refresh_requested and not refresh_error:
+        fresh_price, fresh_date, _ = latest_dated_close(fresh_history)
+        _, cached_date, _ = latest_dated_close(history)
+        if fresh_price is not None and (cached_date is None or fresh_date >= cached_date):
+            history, source = fresh_history, "Alpha Vantage"
+        else:
+            st.warning(f"{ticker} refresh did not return a usable newer close. Showing cache if available.")
 
-    if refresh_market_data and error_message is None:
-        clear_market_data_cache()
-        st.success("Market data refreshed and saved to Neon.")
-
-    if cache_only_mode:
-        st.info("Data source: Neon cache only.")
-    elif refresh_market_data:
-        st.info("Data source: Alpha Vantage refresh.")
-    else:
-        st.info("Data source: Neon cache when available.")
-
-    render_selected_ticker_freshness(ticker)
-
-    if error_message:
-        safe_error_message = get_user_safe_market_data_error(
-            error_message,
-            stock_result.is_quota_error,
-        )
-        log_warning(f"Market data load issue for {ticker}: {error_message}")
-
-        if stock_result.is_quota_error:
-            st.warning(safe_error_message)
-            st.info(
-                "This ticker is not cached in Neon yet. "
-                "Try a ticker already saved in market_data_cache, "
-                "or refresh again tomorrow when the API quota resets."
-            )
-            st.stop()
-
-        st.error(safe_error_message)
+    current_price, close_date, price_status = latest_dated_close(history)
+    st.subheader("Data Confidence")
+    if current_price is None:
+        st.metric(f"{ticker} daily close", "N/A")
+        st.warning(f"No current price available for {ticker}.")
+        if stock_result.error_message and not refresh_error:
+            st.caption(get_user_safe_market_data_error(stock_result.error_message, stock_result.is_quota_error))
+        render_valuation_unavailable()
         st.stop()
 
-    if history is None or history.empty:
-        st.error("No price history is available for " + ticker + ".")
-        st.stop()
+    st.caption(f"{ticker} | Source: {source} | Trading date: {close_date} | {price_status}")
+    if price_status == "Historical close":
+        st.warning(f"No current price available for {ticker}. The close below is historical.")
 
     history, volatility = add_technical_indicators(history)
-
-    current_price, price_change_pct = calculate_price_change(history)
-
-    if current_price is None:
-        st.error("Not enough price data to analyze " + ticker + ".")
-        st.stop()
+    _, price_change_pct = calculate_price_change(history)
 
     render_stock_header(
         info,
@@ -329,6 +307,11 @@ try:
         info,
         show_company_overview
     )
+
+    if price_status == "Historical close":
+        render_valuation_unavailable(reason="The latest close is historical.")
+    else:
+        render_cached_valuation_research(ticker, current_price)
 
     render_technical_indicators(
         history,
@@ -346,7 +329,7 @@ try:
             comparison_ticker = comparison_result
 
             comparison_info, comparison_history, comparison_error = (
-                load_stock_data(comparison_ticker, period)
+                load_stock_data(comparison_ticker, period, cache_only=True)
             )
 
             if comparison_error:

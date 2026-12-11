@@ -9,7 +9,7 @@ REPORT_SPRINT_VERSION = "Sprint 64"
 REPORT_FEATURE_LABEL = "Portfolio Reporting and Decision Support"
 import plotly.express as px
 from services.portfolio_analytics_service import build_portfolio_risk_flags, build_sector_exposure_dataframe, build_position_weight_dataframe, calculate_portfolio_risk_score
-from portfolio import calculate_target_price
+from portfolio import calculate_target_price, missing_portfolio_prices
 from portfolio import calculate_stop_loss
 from portfolio import calculate_risk_reward
 
@@ -51,13 +51,13 @@ def format_portfolio_dataframe(portfolio_df: pd.DataFrame) -> pd.DataFrame:
     for column in currency_columns:
         if column in display_df.columns:
             display_df[column] = display_df[column].map(
-                lambda value: f"${float(value):,.2f}"
+                lambda value: f"${float(value):,.2f}" if pd.notna(value) else "N/A"
             )
 
     for column in percent_columns:
         if column in display_df.columns:
             display_df[column] = display_df[column].map(
-                lambda value: f"{float(value):.2f}%"
+                lambda value: f"{float(value):.2f}%" if pd.notna(value) else "N/A"
             )
 
     return display_df
@@ -92,6 +92,19 @@ def render_portfolio_dashboard(portfolio_df):
             ],
         )
         return
+
+    if missing_portfolio_prices(portfolio_df).any():
+        render_missing_price_warning(portfolio_df)
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Total Current Value (incomplete)", "N/A")
+        col2.metric("Total Cost Basis", f"${portfolio_df['Cost Basis'].sum():,.2f}")
+        col3.metric("Total Gain/Loss (incomplete)", "N/A")
+        st.caption("Risk and allocation need prices for all positions.")
+        render_portfolio_table(portfolio_df)
+        return
+
+    if portfolio_df.get("Price Status", pd.Series(dtype=str)).eq("Historical close").any():
+        st.warning("Portfolio values include historical closes. See price dates in the portfolio table.")
 
     total_cost_basis = float(portfolio_df["Cost Basis"].sum())
     total_current_value = float(portfolio_df["Current Value"].sum())
@@ -179,7 +192,7 @@ def render_missing_price_warning(portfolio_df: pd.DataFrame) -> None:
     st.warning(
         "Missing current price data for: "
         + missing_tickers
-        + ". These positions may show $0 current value until price data is refreshed."
+        + ". Portfolio values and gains are incomplete until those prices are available."
     )
 
 
@@ -665,45 +678,27 @@ def render_portfolio_table(portfolio_df):
         st.info("No portfolio positions saved yet.")
         return
 
-    formatted_portfolio_df = format_portfolio_dataframe(portfolio_df)
-
-    st.dataframe(
-        make_arrow_safe(formatted_portfolio_df),
-        use_container_width=True
-    )
-    sort_option = st.selectbox(
-        "Sort Portfolio By",
-        options=[
-            "Ticker",
-            "Current Value",
-            "Gain/Loss",
-            "Gain/Loss %",
-            "Allocation %",
-            "Volatility %"
-        ],
-        index=1,
-        key="portfolio_sort_option"
-    )
-
-    sort_direction = st.radio(
-        "Sort Direction",
-        options=[
-            "Descending",
-            "Ascending"
-        ],
-        horizontal=True,
-        key="portfolio_sort_direction"
-    )
-
-    ascending_sort = sort_direction == "Ascending"
-
-    sorted_portfolio_df = portfolio_df.sort_values(
-        by=sort_option,
-        ascending=ascending_sort
-    )
-
-
-    st.dataframe(formatted_portfolio_df),
+    sort_options = [
+        name for name in ("Ticker", "Current Value", "Gain/Loss", "Gain/Loss %",
+                          "Allocation %", "Volatility %")
+        if name in portfolio_df.columns
+    ]
+    sorted_portfolio_df = portfolio_df
+    if sort_options:
+        sort_option = st.selectbox(
+            "Sort Portfolio By", options=sort_options,
+            index=sort_options.index("Current Value") if "Current Value" in sort_options else 0,
+            key="portfolio_sort_option",
+        )
+        sort_direction = st.radio(
+            "Sort Direction", options=["Descending", "Ascending"],
+            horizontal=True, key="portfolio_sort_direction",
+        )
+        sorted_portfolio_df = portfolio_df.sort_values(
+            by=sort_option, ascending=sort_direction == "Ascending"
+        )
+    display_df = format_portfolio_dataframe(sorted_portfolio_df).fillna("N/A")
+    st.dataframe(make_arrow_safe(display_df), use_container_width=True)
 
     portfolio_csv = portfolio_df.to_csv(index=False).encode("utf-8")
 
@@ -1856,6 +1851,10 @@ def render_portfolio_report_summary(
             "No portfolio positions available. Add positions from the sidebar "
             "to generate a report summary."
         )
+        return
+
+    if missing_portfolio_prices(portfolio_df).any():
+        st.warning("Portfolio report unavailable: some positions are missing prices.")
         return
 
     total_cost_basis = float(portfolio_df["Cost Basis"].sum())

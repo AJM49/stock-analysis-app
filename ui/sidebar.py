@@ -7,6 +7,7 @@ from database import add_to_watchlist, remove_from_watchlist
 from database import get_portfolio_positions
 from database import get_watchlist
 from market_data import validate_ticker
+from portfolio import missing_portfolio_prices
 from database import delete_portfolio_position
 from database import update_portfolio_position
 from services.market_data_service import get_stock_data
@@ -315,6 +316,10 @@ def render_save_portfolio_snapshot_control(portfolio_df) -> None:
 
     if portfolio_df is None or portfolio_df.empty:
         st.sidebar.info("Add portfolio positions before saving a snapshot.")
+        return
+
+    if missing_portfolio_prices(portfolio_df).any():
+        st.sidebar.warning("Snapshot unavailable: portfolio prices are incomplete.")
         return
 
     if st.sidebar.button(
