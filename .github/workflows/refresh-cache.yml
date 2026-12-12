@@ -1,0 +1,50 @@
+name: Refresh market cache
+
+# Nightly quota-aware refresh of the Neon market-data cache.
+# Requires repo secrets: DATABASE_URL, ALPHA_VANTAGE_API_KEY
+# (Settings -> Secrets and variables -> Actions).
+
+on:
+  schedule:
+    # 06:30 UTC on weekdays = 1:30 AM ET (2:30 AM EDT), after the
+    # prior US trading day's data is final.
+    - cron: "30 6 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      budget:
+        description: "Max Alpha Vantage requests this run"
+        required: false
+        default: "20"
+      prune_stale_days:
+        description: "Prune non-held/watched tickers stale longer than N days (blank = no prune)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Dry run only (no provider calls, no writes)"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Refresh market cache
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ALPHA_VANTAGE_API_KEY: ${{ secrets.ALPHA_VANTAGE_API_KEY }}
+        run: |
+          ARGS="--budget ${{ inputs.budget || '20' }}"
+          if [ -n "${{ inputs.prune_stale_days }}" ]; then
+            ARGS="$ARGS --prune-stale-days ${{ inputs.prune_stale_days }}"
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python scripts/refresh_market_cache.py $ARGS
