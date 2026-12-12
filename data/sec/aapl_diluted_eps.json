@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "ticker": "AAPL",
+  "source": "https://data.sec.gov/api/xbrl/companyfacts/CIK0000320193.json",
+  "unit": "USD/shares",
+  "tag": "EarningsPerShareDiluted",
+  "as_of_price_date": "2026-12-10",
+  "fetched_at": "2026-12-12T05:13:13.615535+00:00",
+  "snapshot": {
+    "period_start": "2025-09-28",
+    "period_end": "2026-09-26",
+    "filed": "2026-11-03",
+    "accession": "0000320193-26-000026",
+    "diluted_eps": 8.98
+  }
+}

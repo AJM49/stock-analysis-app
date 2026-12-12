@@ -1,10 +1,18 @@
-streamlit
+# Rebuild for V1.5.2 NVDA SEC valuation and fundamentals status.
+# Rebuild for V1.5.1 Portfolio price coverage.
+# Rebuild for V1.5 SEC-backed AAPL earnings.
+# Rebuild for V1.4.3 owner account confirmation.
+# Rebuild for V1.4.2 sign-in diagnostics.
+# Rebuild the runtime for V1.4 workspace and query changes.
+# SEC statements are fetched by the standalone importer.
+# V1.3 uses the deployed PostgreSQL driver for the SEC snapshot cache.
+# Psycopg 3 is required by the deployed PostgreSQL connection.
+streamlit[auth]>=1.42
 pandas
 plotly
 SQLAlchemy
 psycopg2-binary
+psycopg[binary]
 requests
 python-dotenv
 yfinance
-matplotlib
-peewee
