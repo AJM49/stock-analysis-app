@@ -1,3 +1,4 @@
+# Rebuild for V1.5 SEC-backed AAPL earnings.
 # Rebuild for V1.4.3 owner account confirmation.
 # Rebuild for V1.4.2 sign-in diagnostics.
 # Rebuild the runtime for V1.4 workspace and query changes.

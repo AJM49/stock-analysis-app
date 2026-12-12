@@ -7,6 +7,7 @@ from controllers.stock_controller import (
 from core.price_freshness import latest_dated_close
 from services.sec_cash_flow_service import load_aapl_cash_flow
 from valuation.sec_cash_flow import AAPL_TICKER
+from valuation.sec_eps import load_aapl_eps
 from core.provider_errors import is_provider_quota_error
 from core.user_messages import get_user_safe_app_error
 from core.user_messages import get_user_safe_market_data_error
@@ -206,8 +207,9 @@ try:
         render_valuation_unavailable(reason="The latest close is historical.")
     else:
         sec_cash_flow = load_aapl_cash_flow(close_date) if ticker == AAPL_TICKER else None
+        sec_eps = load_aapl_eps(close_date) if ticker == AAPL_TICKER else None
         render_cached_valuation_research(ticker, current_price, price_date=close_date,
-                                         sec_cash_flow=sec_cash_flow)
+                                         sec_cash_flow=sec_cash_flow, sec_eps=sec_eps)
 
     render_technical_indicators(
         history,

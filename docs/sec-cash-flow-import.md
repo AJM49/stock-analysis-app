@@ -13,3 +13,15 @@ From the repository root, on a machine where EDGAR access is permitted:
 If a request returns 403, stop and check the official endpoint, contact header and SEC access rules. If a properly identified request keeps failing, record the UTC time and HTTP status for SEC support. Do not cycle hosts or retry in a loop. If the app does not show a new import timestamp after a reviewed release, check the Streamlit server logs for a date mismatch or database error; no connection strings, credentials or raw response bodies are needed.
 
 The job is manual and AAPL-only. Portfolio data, price refresh, and the separate P/E calculation are unchanged.
+
+### AAPL diluted EPS and trailing P/E
+
+Use the same importer, with a separate reviewed artifact:
+
+```sh
+python -m scripts.import_sec_cash_flow --eps --price-date YYYY-MM-DD --output data/sec/aapl_diluted_eps.json
+```
+
+This uses AAPL's SEC Company Facts US GAAP diluted EPS in USD per share. Review the generated value against the filing's consolidated statements before committing the JSON. AAPL FY2026, ended September 26, reports diluted EPS of $8.98. The December 10 close of $341.43 implies 38.02x. Streamlit reads the reviewed file directly, with no SEC call, no new database credentials, and no Alpha Vantage profile requirement for the SEC calculation.
+
+This pilot uses the filed full year as its trailing period, not a sum of overlapping quarterly and year-to-date EPS. The importer declines an annual-only export when a newer quarterly period was already filed by the valuation date. The app rejects filings dated on or after the close and limits the annual period to 120 days after fiscal year end. It also continues to enforce the app's recent-close rule. An interim-period calculation after the pilot expires requires new logic. Other tickers keep the existing cached company profile behavior.

@@ -11,9 +11,10 @@ import requests
 
 from valuation.sec_cash_flow import AAPL_URL, select_aapl_cash_flow
 from valuation.sec_import import SecImport, read_sec_import
+from valuation.sec_eps import EPSImport, read_aapl_eps_import, select_aapl_eps
 
 
-def run_import(price_date: date, user_agent: str, output: Path | None) -> str:
+def run_import(price_date: date, user_agent: str, output: Path | None, *, eps: bool = False) -> str:
     now = datetime.now(UTC)
     if not user_agent.strip() or "@" not in user_agent or "\r" in user_agent or "\n" in user_agent:
         raise ValueError("Set SEC_USER_AGENT to the project name and a monitored contact email.")
@@ -25,15 +26,23 @@ def run_import(price_date: date, user_agent: str, output: Path | None) -> str:
     )
     response.raise_for_status()
     payload = response.json()
-    snapshot = select_aapl_cash_flow(payload, price_date) if isinstance(payload, dict) else None
-    if snapshot is None:
-        raise ValueError("No complete SEC cash-flow and shares record for the price date.")
-    artifact = SecImport(price_date, now, snapshot)
+    if eps:
+        snapshot = select_aapl_eps(payload, price_date)
+        if snapshot is None:
+            raise ValueError("No unambiguous full-year SEC diluted EPS for the price date.")
+        artifact = EPSImport(price_date, now, snapshot)
+        read_artifact = read_aapl_eps_import
+    else:
+        snapshot = select_aapl_cash_flow(payload, price_date) if isinstance(payload, dict) else None
+        if snapshot is None:
+            raise ValueError("No complete SEC cash-flow and shares record for the price date.")
+        artifact = SecImport(price_date, now, snapshot)
+        read_artifact = read_sec_import
     if output is None:
         return json.dumps(artifact.export(), indent=2)
 
     if output.is_file():
-        old = read_sec_import(output, now=now)
+        old = read_artifact(output, now=now)
         if snapshot == old.snapshot:
             return "Unchanged: this SEC snapshot has already been exported."
         if (snapshot.period_end, snapshot.filed) <= (old.snapshot.period_end, old.snapshot.filed):
@@ -46,7 +55,7 @@ def run_import(price_date: date, user_agent: str, output: Path | None) -> str:
             tmp = Path(target.name)
             json.dump(artifact.export(), target, indent=2)
             target.write("\n")
-        read_sec_import(tmp, now=now)  # Validate the exact bytes before publishing.
+        read_artifact(tmp, now=now)  # Validate the exact bytes before publishing.
         os.replace(tmp, output)
     finally:
         if tmp is not None:
@@ -60,9 +69,11 @@ def main() -> int:
                         help="Trading date of the close used for valuation (YYYY-MM-DD).")
     parser.add_argument("--output", type=Path,
                         help="Save a reviewable JSON artifact. Omit to preview only.")
+    parser.add_argument("--eps", action="store_true",
+                        help="Export full-year diluted EPS instead of cash flow.")
     args = parser.parse_args()
     try:
-        print(run_import(args.price_date, os.getenv("SEC_USER_AGENT", ""), args.output))
+        print(run_import(args.price_date, os.getenv("SEC_USER_AGENT", ""), args.output, eps=args.eps))
     except requests.HTTPError as error:
         code = error.response.status_code if error.response is not None else "unknown"
         print(f"SEC request refused or failed (HTTP {code}). Existing data unchanged.", file=sys.stderr)

@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from math import isfinite
 
 import streamlit as st
 
 from valuation.engine import ValuationInputs, calculate_valuation
 from valuation.integration import CachedValuationResult, calculate_cached_valuation
 from valuation.sec_cash_flow import AAPL_TICKER, CashFlowSnapshot, filing_url
+from valuation.sec_eps import FiledDilutedEPS
 
 
 def _format_timestamp(timestamp: datetime | None) -> str:
@@ -35,6 +37,7 @@ def render_valuation_result(
     price: float | None = None,
     price_date: date | None = None,
     sec_cash_flow: CashFlowSnapshot | None = None,
+    sec_eps: FiledDilutedEPS | None = None,
 ) -> None:
     """Show computed ratios and explicit limitations; never infer missing values."""
     st.subheader("Valuation Research")
@@ -42,6 +45,17 @@ def render_valuation_result(
 
     pe = result.valuation.pe_ratio if result.valuation else None
     fcf_yield = result.valuation.free_cash_flow_yield if result.valuation else None
+    has_sec_eps = (
+        result.ticker == AAPL_TICKER
+        and sec_eps is not None and price is not None and price_date is not None
+        and sec_eps.usable_on(price_date)
+    )
+    if has_sec_eps:
+        pe = calculate_valuation(ValuationInputs(
+            ticker=result.ticker, price=price, earnings_per_share=sec_eps.diluted_eps,
+        )).pe_ratio
+        if pe is not None and not isfinite(pe):
+            pe = None
     has_sec_yield = (
         result.ticker == AAPL_TICKER
         and sec_cash_flow is not None and price is not None and price_date is not None
@@ -56,6 +70,15 @@ def render_valuation_result(
     left.metric("Calculated trailing P/E", _format_pe(pe))
     right.metric("Free cash flow yield", _format_fcf_yield(fcf_yield))
 
+    if has_sec_eps:
+        st.markdown(
+            f"P/E source: [Apple SEC filing]({filing_url(sec_eps.accession)}). "
+            f"Reported diluted EPS: ${sec_eps.diluted_eps:,.2f} for the fiscal year ended "
+            f"{sec_eps.period_end}. Filed {sec_eps.filed}. Close date: {price_date}."
+        )
+        st.caption("AAPL pilot: full-year basis only. It does not roll interim EPS forward.")
+        if pe is None:
+            st.warning("P/E unavailable: the filed diluted earnings do not produce a usable ratio.")
     if has_sec_yield:
         st.caption(
             f"SEC EDGAR cash flow: 12 months ended {sec_cash_flow.period_end} | "
@@ -79,16 +102,18 @@ def render_valuation_result(
     elif price_date is not None:
         st.caption("SEC cash flow yield is an AAPL pilot. It requires a recent, date-matched filing.")
 
-    st.caption(f"Fundamentals source: {result.profile_source or 'Unavailable'}")
-    st.caption(f"Profile cache fetched: {_format_timestamp(result.profile_fetched_at)}")
+    if not has_sec_eps:
+        st.caption(f"Fundamentals source: {result.profile_source or 'Unavailable'}")
+        st.caption(f"Profile cache fetched: {_format_timestamp(result.profile_fetched_at)}")
     st.caption(
         "Price input: latest available daily close from the selected history. "
         "See Data Confidence for the source and trading date. Not a real-time quote."
     )
-    st.caption(
-        "Profile cache age is checked against a seven-day limit. "
-        "This does not establish the reporting period or recency of EPS."
-    )
+    if not has_sec_eps:
+        st.caption(
+            "Profile cache age is checked against a seven-day limit. "
+            "This does not establish the reporting period or recency of EPS."
+        )
     for warning in result.warnings:
         if has_sec_yield:
             if warning.startswith("FCF yield unavailable:"):
@@ -104,8 +129,14 @@ def render_cached_valuation_research(
     *,
     price_date: date | None = None,
     sec_cash_flow: CashFlowSnapshot | None = None,
+    sec_eps: FiledDilutedEPS | None = None,
 ) -> None:
-    """Keep Alpha Vantage P/E and SEC cash-flow inputs independent."""
+    """Prefer compatible AAPL SEC earnings; otherwise use cached profiles."""
+    if ticker == AAPL_TICKER and price_date is not None and sec_eps is not None and sec_eps.usable_on(price_date):
+        result = CachedValuationResult(ticker, None, None, None, ())
+        render_valuation_result(result, price=price, price_date=price_date,
+                                sec_cash_flow=sec_cash_flow, sec_eps=sec_eps)
+        return
     try:
         result = calculate_cached_valuation(ticker, price)
     except Exception:
