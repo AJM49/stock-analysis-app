@@ -111,3 +111,32 @@ def test_direct_paper_trading_page_stops_before_database(monkeypatch):
     assert not app.exception
     assert any("Only the app owner" in view.value for view in app.info)
     private.assert_not_called()
+
+
+def test_signed_in_denial_describes_reason_without_revealing_identity(monkeypatch):
+    app = AppTest.from_string(
+        "from ui.owner_access import require_owner\nrequire_owner()"
+    )
+    mismatched_email = "different@example.com"
+    set_identity(monkeypatch, app, CLAIMS | {"email": mismatched_email})
+    app.run()
+    assert not app.exception
+    assert [c.value for c in app.caption] == [
+        "Owner check: Signed-in email does not match OWNER_EMAIL."
+    ]
+    displayed = " ".join(node.value for node in (*app.info, *app.caption))
+    assert mismatched_email not in displayed
+    assert OWNER not in displayed
+    set_identity(monkeypatch, app, {})
+    app.run()
+    assert not app.caption
+
+
+@pytest.mark.parametrize("changes,reason", [
+    ({"iss": None}, "Google issuer is missing"),
+    ({"email_verified": None}, "Google email verification is missing or invalid"),
+    ({"exp": None}, "Google session expiry is missing or invalid"),
+    ({"exp": 99}, "Google session has expired"),
+])
+def test_owner_denial_uses_fixed_reason_codes(changes, reason):
+    assert access.owner_denial_reason(CLAIMS | changes, OWNER, 100) == reason

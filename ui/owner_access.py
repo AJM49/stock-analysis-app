@@ -26,20 +26,33 @@ def configured_owner_email() -> str:
     return owner.strip().casefold()
 
 
+def owner_denial_reason(claims: Mapping, owner_email: str, now: float) -> str | None:
+    """Return only a fixed, non-sensitive reason for a denied owner check."""
+    if not owner_email:
+        return "Owner sign-in is not configured"
+    if claims.get("is_logged_in") is not True:
+        return "No active Google sign-in"
+    issuer = claims.get("iss")
+    if not issuer:
+        return "Google issuer is missing"
+    if issuer not in GOOGLE_ISSUERS:
+        return "Google issuer did not match"
+    if claims.get("email_verified") is not True:
+        return "Google email verification is missing or invalid"
+    email = claims.get("email")
+    if not isinstance(email, str) or email.casefold() != owner_email:
+        return "Signed-in email does not match OWNER_EMAIL"
+    expires = claims.get("exp")
+    if type(expires) not in (int, float) or not -float("inf") < expires < float("inf"):
+        return "Google session expiry is missing or invalid"
+    if expires <= now:
+        return "Google session has expired"
+    return None
+
+
 def matches_owner(claims: Mapping, owner_email: str, now: float) -> bool:
     """Only trust a current verified Google identity supplied by Streamlit."""
-    email = claims.get("email")
-    expires = claims.get("exp")
-    return (
-        bool(owner_email)
-        and claims.get("is_logged_in") is True
-        and claims.get("iss") in GOOGLE_ISSUERS
-        and claims.get("email_verified") is True
-        and isinstance(email, str)
-        and email.casefold() == owner_email
-        and type(expires) in (int, float)
-        and now < expires < float("inf")
-    )
+    return owner_denial_reason(claims, owner_email, now) is None
 
 
 def is_owner() -> bool:
@@ -59,6 +72,11 @@ def render_owner_access() -> None:
 
 def require_owner() -> None:
     """Stop on the server before any private workspace data is loaded."""
-    if not is_owner():
+    owner = configured_owner_email()
+    claims = st.user.to_dict() if owner else {}
+    reason = owner_denial_reason(claims, owner, time())
+    if reason is not None:
         st.info("This workspace is private. Only the app owner has access.")
+        if claims.get("is_logged_in") is True:
+            st.caption(f"Owner check: {reason}.")
         st.stop()

@@ -67,7 +67,7 @@ def test_research_never_loads_portfolio_history_or_provider_on_first_open(monkey
     portfolio.assert_not_called()
     prices.assert_not_called()
     profiles.assert_not_called()
-    monkeypatch.setattr(owner_access, "is_owner", lambda: True)
+    monkeypatch.setattr(owner_access, "require_owner", lambda: None)
     next(w for w in app.radio if w.label == "Workspace").set_value("Portfolio").run()
     portfolio.assert_called_once()
 
