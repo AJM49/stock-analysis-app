@@ -25,6 +25,9 @@ class CashFlowSnapshot:
     from_cache: bool = field(default=False, compare=False)
     imported_at: datetime | None = field(default=None, compare=False)
 
+    ticker: str = field(default=AAPL_TICKER, compare=False)
+    capital_spending_label: str = field(default="PP&E", compare=False)
+
     @property
     def free_cash_flow(self) -> int:
         return self.operating_cash_flow - self.capital_spending
@@ -33,6 +36,8 @@ class CashFlowSnapshot:
         result = asdict(self)
         del result["from_cache"]
         del result["imported_at"]
+        del result["ticker"]
+        del result["capital_spending_label"]
         return result
 
     def usable_on(self, price_date: date) -> bool:
@@ -52,11 +57,11 @@ AAPL_VERIFIED_10K = CashFlowSnapshot(
 )
 
 
-def filing_url(accession: str) -> str:
+def filing_url(accession: str, cik: int = AAPL_CIK) -> str:
     if not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession):
         raise ValueError("Invalid SEC accession")
     return (
-        f"https://www.sec.gov/Archives/edgar/data/{AAPL_CIK}/"
+        f"https://www.sec.gov/Archives/edgar/data/{cik}/"
         f"{accession.replace('-', '')}/{accession}-index.htm"
     )
 

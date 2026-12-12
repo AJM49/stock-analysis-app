@@ -23,6 +23,8 @@ class FiledDilutedEPS:
     filed: date
     accession: str
     diluted_eps: float
+    ticker: str = AAPL_TICKER
+    annual_accession: str | None = None
 
     def usable_on(self, price_date: date) -> bool:
         return (

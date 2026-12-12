@@ -8,6 +8,8 @@ from core.price_freshness import latest_dated_close
 from services.sec_cash_flow_service import load_aapl_cash_flow
 from valuation.sec_cash_flow import AAPL_TICKER
 from valuation.sec_eps import load_aapl_eps
+from valuation.sec_nvda import NVDA_CASH_FLOW, NVDA_DILUTED_EPS, NVDA_TICKER
+from services.fundamentals_status import profile_status, read_refresh_outcome, save_refresh_outcome
 from core.provider_errors import is_provider_quota_error
 from core.user_messages import get_user_safe_app_error
 from core.user_messages import get_user_safe_market_data_error
@@ -22,7 +24,7 @@ from config import DEFAULT_PERIOD
 from config import DEFAULT_PRIMARY_TICKER
 from config import PERIOD_OPTIONS
 from database import get_database_status
-from database import init_database
+from database import init_database, utc_now
 from indicators import add_technical_indicators
 from market_data import calculate_price_change
 from market_data import load_stock_data
@@ -150,12 +152,21 @@ try:
             )
             st.warning(f"{ticker} refresh failed: {reason}")
 
+    refresh_outcome = None
     if st.button(
         f"Refresh {ticker} company fundamentals",
         help="Requests the company overview separately from the daily price.",
         disabled=cache_only_mode,
     ):
+        attempt_time = utc_now()
         fundamentals_error = refresh_company_fundamentals(ticker)
+        refresh_outcome = (
+            "rate-limited" if is_provider_quota_error(fundamentals_error)
+            else "failed" if fundamentals_error
+            else "saved"
+        )
+        if not save_refresh_outcome(ticker, refresh_outcome, attempt_time):
+            st.caption("The fundamentals refresh status could not be saved.")
         if fundamentals_error:
             st.warning(f"{ticker} fundamentals refresh failed: {fundamentals_error}")
         else:
@@ -175,6 +186,16 @@ try:
 
     current_price, close_date, price_status = latest_dated_close(history)
     st.subheader("Data Confidence")
+    if refresh_outcome is None:
+        refresh_outcome = read_refresh_outcome(ticker)
+    close_state = (
+        "Price unavailable" if current_price is None
+        else "Price historical" if price_status == "Historical close"
+        else "Price current"
+    )
+    st.caption(
+        f"{close_state} · {profile_status(info.get('profileFetchedAt'), refresh_outcome)}"
+    )
     if current_price is None:
         st.metric(f"{ticker} daily close", "N/A")
         st.warning(f"No current price available for {ticker}.")
@@ -206,8 +227,11 @@ try:
     if price_status == "Historical close":
         render_valuation_unavailable(reason="The latest close is historical.")
     else:
-        sec_cash_flow = load_aapl_cash_flow(close_date) if ticker == AAPL_TICKER else None
-        sec_eps = load_aapl_eps(close_date) if ticker == AAPL_TICKER else None
+        sec_cash_flow, sec_eps = None, None
+        if ticker == AAPL_TICKER:
+            sec_cash_flow, sec_eps = load_aapl_cash_flow(close_date), load_aapl_eps(close_date)
+        elif ticker == NVDA_TICKER:
+            sec_cash_flow, sec_eps = NVDA_CASH_FLOW, NVDA_DILUTED_EPS
         render_cached_valuation_research(ticker, current_price, price_date=close_date,
                                          sec_cash_flow=sec_cash_flow, sec_eps=sec_eps)
 
