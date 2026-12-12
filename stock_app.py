@@ -333,12 +333,12 @@ try:
         history,
     )
 
+    render_cached_valuation_research(ticker, current_price)
+
     render_company_profile(
         info,
         show_company_overview
     )
-
-    render_cached_valuation_research(ticker, current_price)
 
     render_technical_indicators(
         history,
