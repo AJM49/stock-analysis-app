@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import pandas as pd
@@ -46,6 +47,10 @@ def get_alpha_vantage_key() -> str | None:
         api_key = st.secrets.get("ALPHA_VANTAGE_API_KEY")
     except Exception:
         api_key = None
+
+    if not api_key:
+        # Headless fallback (cron / GitHub Actions have no st.secrets).
+        api_key = os.getenv("ALPHA_VANTAGE_API_KEY")
 
     if not api_key:
         return None
