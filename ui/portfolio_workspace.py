@@ -4,6 +4,7 @@ import streamlit as st
 from controllers.portfolio_controller import build_portfolio_dashboard_data
 from database import get_portfolio_positions, get_portfolio_snapshots
 from portfolio import missing_portfolio_prices
+from ui.portfolio_price_panel import render_portfolio_price_panel
 from ui.portfolio_views import (
     render_latest_snapshot_status_panel,
     render_portfolio_dashboard,
@@ -30,6 +31,7 @@ def render_portfolio_workspace() -> None:
 
 
     if section == "Overview":
+        render_portfolio_price_panel(portfolio_df)
         render_portfolio_dashboard(portfolio_df)
         return
 

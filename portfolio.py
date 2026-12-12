@@ -46,6 +46,7 @@ def build_portfolio_dataframe(portfolio_positions):
         return pd.DataFrame(portfolio_rows)
 
     today = datetime.now(UTC).date()
+    cache_unavailable = False
     try:
         closes = get_latest_cached_closes(
             [str(position.ticker) for position in portfolio_positions], through_date=today
@@ -53,6 +54,7 @@ def build_portfolio_dataframe(portfolio_positions):
     except SQLAlchemyError as error:
         logger.warning("Portfolio closes unavailable: %s", type(error).__name__)
         closes = {}
+        cache_unavailable = True
 
     for position in portfolio_positions:
         ticker = str(position.ticker).strip().upper()
@@ -63,6 +65,12 @@ def build_portfolio_dataframe(portfolio_positions):
         current_price, price_date, recency = (
             describe_daily_close(*cached, today=today) if cached else (None, None, "Unavailable")
         )
+        price_reason = None
+        if recency == "Historical close":
+            current_price = None
+            price_reason = "Stale cached quote"
+        elif current_price is None:
+            price_reason = "Price cache unavailable" if cache_unavailable else "No cached quote"
         price_status = "Missing" if current_price is None else recency
         cost_basis = shares * buy_price
         current_value = shares * current_price if current_price is not None else None
@@ -81,8 +89,9 @@ def build_portfolio_dataframe(portfolio_positions):
                 "Cost Basis": cost_basis,
                 "Current Price": current_price,
                 "Price Status": price_status,
+                "Price Issue": price_reason,
                 "Price Date": price_date.isoformat() if price_date is not None else None,
-                "Price Source": "Neon cache" if current_price is not None else None,
+                "Price Source": "Neon cache" if price_date is not None else None,
                 "Current Value": current_value,
                 "Gain/Loss": gain_loss,
                 "Gain/Loss %": gain_loss_pct,
