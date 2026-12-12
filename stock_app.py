@@ -219,6 +219,17 @@ try:
         history,
     )
 
+    if price_status == "Historical close":
+        render_valuation_unavailable(reason="The latest close is historical.")
+    else:
+        sec_cash_flow, sec_eps = None, None
+        if ticker == AAPL_TICKER:
+            sec_cash_flow, sec_eps = load_aapl_cash_flow(close_date), load_aapl_eps(close_date)
+        elif ticker == NVDA_TICKER:
+            sec_cash_flow, sec_eps = NVDA_CASH_FLOW, NVDA_DILUTED_EPS
+        render_cached_valuation_research(ticker, current_price, price_date=close_date,
+                                         sec_cash_flow=sec_cash_flow, sec_eps=sec_eps)
+
     render_company_profile(
         info,
         show_company_overview
