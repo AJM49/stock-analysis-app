@@ -16,5 +16,3 @@ psycopg[binary]
 requests
 python-dotenv
 yfinance
-matplotlib
-peewee
