@@ -113,7 +113,7 @@ def test_direct_paper_trading_page_stops_before_database(monkeypatch):
     private.assert_not_called()
 
 
-def test_signed_in_denial_describes_reason_without_revealing_identity(monkeypatch):
+def test_signed_in_denial_shows_only_the_visitors_own_verified_address(monkeypatch):
     app = AppTest.from_string(
         "from ui.owner_access import require_owner\nrequire_owner()"
     )
@@ -122,14 +122,19 @@ def test_signed_in_denial_describes_reason_without_revealing_identity(monkeypatc
     app.run()
     assert not app.exception
     assert [c.value for c in app.caption] == [
-        "Owner check: Signed-in email does not match OWNER_EMAIL."
+        "Owner check: Signed-in email does not match OWNER_EMAIL.",
+        "Google email for this session (match this in OWNER_EMAIL if this is your owner account):",
     ]
     displayed = " ".join(node.value for node in (*app.info, *app.caption))
     assert mismatched_email not in displayed
     assert OWNER not in displayed
-    set_identity(monkeypatch, app, {})
-    app.run()
-    assert not app.caption
+    assert [elem.value for elem in app.code] == [mismatched_email]
+    for invalid in ({}, CLAIMS | {"email": mismatched_email, "exp": 99},
+                    CLAIMS | {"email": mismatched_email, "email_verified": False}):
+        set_identity(monkeypatch, app, invalid)
+        app.run()
+        assert not app.code
+    assert not app.exception
 
 
 @pytest.mark.parametrize("changes,reason", [

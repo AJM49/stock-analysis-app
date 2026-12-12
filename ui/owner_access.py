@@ -7,6 +7,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 GOOGLE_METADATA = "https://accounts.google.com/.well-known/openid-configuration"
 GOOGLE_ISSUERS = ("https://accounts.google.com", "accounts.google.com")
+EMAIL_MISMATCH = "Signed-in email does not match OWNER_EMAIL"
 
 
 def configured_owner_email() -> str:
@@ -39,14 +40,14 @@ def owner_denial_reason(claims: Mapping, owner_email: str, now: float) -> str | 
         return "Google issuer did not match"
     if claims.get("email_verified") is not True:
         return "Google email verification is missing or invalid"
-    email = claims.get("email")
-    if not isinstance(email, str) or email.casefold() != owner_email:
-        return "Signed-in email does not match OWNER_EMAIL"
     expires = claims.get("exp")
     if type(expires) not in (int, float) or not -float("inf") < expires < float("inf"):
         return "Google session expiry is missing or invalid"
     if expires <= now:
         return "Google session has expired"
+    email = claims.get("email")
+    if not isinstance(email, str) or email.casefold() != owner_email:
+        return EMAIL_MISMATCH
     return None
 
 
@@ -79,4 +80,9 @@ def require_owner() -> None:
         st.info("This workspace is private. Only the app owner has access.")
         if claims.get("is_logged_in") is True:
             st.caption(f"Owner check: {reason}.")
+        if reason == EMAIL_MISMATCH:
+            signed_in_email = claims.get("email")
+            if isinstance(signed_in_email, str) and signed_in_email:
+                st.caption("Google email for this session (match this in OWNER_EMAIL if this is your owner account):")
+                st.code(signed_in_email, language=None)
         st.stop()
