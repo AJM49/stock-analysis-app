@@ -13,7 +13,14 @@ from risk.risk_metrics import build_risk_metric_summary
 
 
 class BacktestEngine:
-    """Basic long-only backtesting engine."""
+    """Basic long-only backtesting engine.
+
+    Execution model (no lookahead): a signal generated from a bar's Close
+    is executed on the NEXT bar at that bar's Close. The strategy only
+    knows a crossover happened once the signal bar has closed, so trading
+    at that same Close would use information that was not yet available.
+    ``result["signals"]`` therefore holds the executed (shifted) signals.
+    """
 
     def __init__(
         self,
@@ -21,6 +28,8 @@ class BacktestEngine:
         ticker: str,
         starting_cash: float = 10_000.0,
         trade_size_pct: float = 1.0,
+        transaction_cost_bps: float = 0.0,
+        slippage_bps: float = 0.0,
     ):
         if starting_cash <= 0:
             raise ValueError("starting_cash must be greater than 0")
@@ -33,11 +42,33 @@ class BacktestEngine:
         self.starting_cash = float(starting_cash)
         self.trade_size_pct = float(trade_size_pct)
 
+        for name, value in (
+            ("transaction_cost_bps", transaction_cost_bps),
+            ("slippage_bps", slippage_bps),
+        ):
+            if not 0 <= float(value) < 10_000:
+                raise ValueError(f"{name} must be >= 0 and < 10000")
+
+        if float(transaction_cost_bps) + float(slippage_bps) >= 10_000:
+            raise ValueError(
+                "transaction_cost_bps + slippage_bps must be < 10000"
+            )
+
+        self.transaction_cost_bps = float(transaction_cost_bps)
+        self.slippage_bps = float(slippage_bps)
+
     def run(self, price_data: pd.DataFrame) -> dict[str, Any]:
         """Run a backtest against standardized historical price data."""
         self._validate_price_data(price_data)
 
-        signals = self.strategy.generate_signals(price_data)
+        raw_signals = self.strategy.generate_signals(price_data)
+
+        # No lookahead: execute each signal on the next bar (see class
+        # docstring). Signals on the final bar never execute.
+        signals = raw_signals.copy()
+        signals["signal"] = (
+            signals["signal"].shift(1).fillna(0).astype(int)
+        )
 
         cash = self.starting_cash
         shares = 0.0
@@ -46,6 +77,9 @@ class BacktestEngine:
         equity_rows: list[dict[str, Any]] = []
         open_trade_price: float | None = None
         open_trade_shares: float = 0.0
+        total_costs_paid = 0.0
+        # Combined friction rate applied against the trader on both sides.
+        cost_rate = (self.transaction_cost_bps + self.slippage_bps) / 10_000.0
 
         for _, row in signals.iterrows():
             date = row["Date"]
@@ -54,12 +88,16 @@ class BacktestEngine:
 
             if signal == 1 and cash > 0:
                 cash_to_use = cash * self.trade_size_pct
-                shares_to_buy = cash_to_use / close_price
+                # Costs/slippage raise the effective buy price, so the
+                # same cash buys fewer shares.
+                effective_price = close_price * (1 + cost_rate)
+                shares_to_buy = cash_to_use / effective_price
+                total_costs_paid += cash_to_use - shares_to_buy * close_price
 
                 shares += shares_to_buy
                 cash -= cash_to_use
 
-                open_trade_price = close_price
+                open_trade_price = effective_price
                 open_trade_shares = shares_to_buy
 
                 trades.append(
@@ -68,15 +106,18 @@ class BacktestEngine:
                         ticker=self.ticker,
                         action="BUY",
                         shares=shares_to_buy,
-                        price=close_price,
+                        price=effective_price,
                         cash_after_trade=cash,
                         position_after_trade=shares,
                     )
                 )
 
             elif signal == -1 and shares > 0:
-                cash_from_sale = shares * close_price
+                # Costs/slippage reduce the effective sell price/proceeds.
+                effective_price = close_price * (1 - cost_rate)
+                cash_from_sale = shares * effective_price
                 shares_sold = shares
+                total_costs_paid += shares_sold * close_price * cost_rate
 
                 cash += cash_from_sale
                 shares = 0.0
@@ -85,13 +126,13 @@ class BacktestEngine:
                 pnl_pct = 0.0
 
                 if open_trade_price is not None and open_trade_price > 0:
-                    pnl = (close_price - open_trade_price) * shares_sold
-                    pnl_pct = ((close_price - open_trade_price) / open_trade_price) * 100
+                    pnl = (effective_price - open_trade_price) * shares_sold
+                    pnl_pct = ((effective_price - open_trade_price) / open_trade_price) * 100
 
                     completed_trade_rows.append(
                         {
                             "entry_price": open_trade_price,
-                            "exit_price": close_price,
+                            "exit_price": effective_price,
                             "shares": shares_sold,
                             "pnl": pnl,
                             "pnl_pct": pnl_pct,
@@ -109,7 +150,7 @@ class BacktestEngine:
                         ticker=self.ticker,
                         action="SELL",
                         shares=shares_sold,
-                        price=close_price,
+                        price=effective_price,
                         cash_after_trade=cash,
                         position_after_trade=shares,
                     )
@@ -164,6 +205,29 @@ class BacktestEngine:
 
         risk_metrics = build_risk_metric_summary(equity_curve)
 
+        warnings: list[str] = []
+        long_window = getattr(self.strategy, "long_window", None)
+        if isinstance(long_window, (int, float)) and long_window > 0:
+            if len(price_data) <= long_window:
+                warnings.append(
+                    f"Price history ({len(price_data)} bars) is no longer than "
+                    f"the long moving-average window ({int(long_window)} bars); "
+                    "the long average never fully forms and signals are "
+                    "unreliable."
+                )
+            elif len(price_data) < long_window * 2:
+                warnings.append(
+                    f"Price history ({len(price_data)} bars) is short relative "
+                    f"to the long moving-average window ({int(long_window)} "
+                    "bars); early signals use a partially formed average and "
+                    "results should be treated with caution."
+                )
+        if len(trades_df) == 0:
+            warnings.append(
+                "The strategy made no trades over this period; ending value "
+                "simply reflects uninvested cash."
+            )
+
         result = {
             "ticker": self.ticker,
             "strategy_name": self.strategy.name,
@@ -200,6 +264,10 @@ class BacktestEngine:
             "trades": trades_df,
             "completed_trade_details": completed_trades_df,
             "signals": signals,
+            "transaction_cost_bps": self.transaction_cost_bps,
+            "slippage_bps": self.slippage_bps,
+            "total_costs_paid": float(total_costs_paid),
+            "warnings": warnings,
         }
 
         return result

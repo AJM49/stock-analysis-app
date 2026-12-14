@@ -99,3 +99,88 @@ def test_backtest_engine_rejects_empty_data() -> None:
         assert "price_data cannot be empty" in str(error)
     else:
         raise AssertionError("Expected ValueError for empty price data")
+
+
+def build_crossover_price_data() -> pd.DataFrame:
+    """Flat prices, then a rise that triggers one crossover BUY signal.
+
+    With short_window=2/long_window=5 the raw BUY signal fires on
+    2026-01-11 (Close 110); next-bar execution must trade on
+    2026-01-12 (Close 120), never on the signal bar itself.
+    """
+    closes = [100.0] * 10 + [110.0, 120.0, 130.0, 140.0, 150.0]
+    return pd.DataFrame(
+        {
+            "Date": pd.date_range("2026-01-01", periods=len(closes), freq="D"),
+            "Open": closes,
+            "High": closes,
+            "Low": closes,
+            "Close": closes,
+            "Volume": [1_000_000 for _ in closes],
+        }
+    )
+
+
+def test_signals_execute_on_next_bar_no_lookahead() -> None:
+    price_data = build_crossover_price_data()
+    strategy = MovingAverageCrossoverStrategy(short_window=2, long_window=5)
+
+    raw_signals = strategy.generate_signals(price_data)
+    signal_dates = raw_signals.loc[raw_signals["signal"] == 1, "Date"]
+    assert len(signal_dates) == 1
+    signal_date = signal_dates.iloc[0]
+
+    engine = BacktestEngine(strategy=strategy, ticker="TEST")
+    result = engine.run(price_data)
+
+    buys = result["trades"][result["trades"]["action"] == "BUY"]
+    assert len(buys) == 1
+    # No trade on the signal date; execution is the following bar.
+    assert buys["date"].iloc[0] != signal_date
+    assert buys["date"].iloc[0] == signal_date + pd.Timedelta(days=1)
+    assert buys["price"].iloc[0] == 120.0
+
+
+def test_transaction_costs_and_slippage_reduce_ending_value() -> None:
+    price_data = build_crossover_price_data()
+    strategy = MovingAverageCrossoverStrategy(short_window=2, long_window=5)
+
+    free = BacktestEngine(strategy=strategy, ticker="TEST").run(price_data)
+    costly = BacktestEngine(
+        strategy=strategy,
+        ticker="TEST",
+        transaction_cost_bps=50,
+        slippage_bps=50,
+    ).run(price_data)
+
+    assert free["total_costs_paid"] == 0.0
+    assert costly["total_costs_paid"] > 0
+    assert costly["ending_value"] < free["ending_value"]
+    assert costly["transaction_cost_bps"] == 50
+    assert costly["slippage_bps"] == 50
+
+
+def test_short_history_produces_warning() -> None:
+    price_data = build_crossover_price_data()  # 15 bars
+    strategy = MovingAverageCrossoverStrategy(short_window=5, long_window=60)
+    engine = BacktestEngine(strategy=strategy, ticker="ANT")
+
+    result = engine.run(price_data)
+
+    assert any("long moving-average window" in w for w in result["warnings"])
+
+
+def test_invalid_cost_bps_rejected() -> None:
+    strategy = MovingAverageCrossoverStrategy(short_window=2, long_window=5)
+
+    for kwargs in (
+        {"transaction_cost_bps": -1},
+        {"slippage_bps": 10_000},
+        {"transaction_cost_bps": 6_000, "slippage_bps": 6_000},
+    ):
+        try:
+            BacktestEngine(strategy=strategy, ticker="TEST", **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected ValueError for {kwargs}")

@@ -1217,6 +1217,26 @@ and `strategies/` modules.
             key="backtest_trade_size_slider",
         )
 
+        transaction_cost_bps = st.number_input(
+            "Transaction Cost (bps)",
+            min_value=0.0,
+            max_value=500.0,
+            value=5.0,
+            step=1.0,
+            key="backtest_transaction_cost_bps_input",
+            help="Per-trade cost in basis points (100 bps = 1%).",
+        )
+
+        slippage_bps = st.number_input(
+            "Slippage (bps)",
+            min_value=0.0,
+            max_value=500.0,
+            value=5.0,
+            step=1.0,
+            key="backtest_slippage_bps_input",
+            help="Assumed execution slippage in basis points per trade.",
+        )
+
         run_backtest = st.button(
             "Run Backtest",
             type="primary",
@@ -1253,6 +1273,8 @@ and `strategies/` modules.
                 ticker=ticker,
                 starting_cash=float(starting_cash),
                 trade_size_pct=float(trade_size_pct),
+                transaction_cost_bps=float(transaction_cost_bps),
+                slippage_bps=float(slippage_bps),
             )
 
             result = engine.run(price_data)
@@ -1262,6 +1284,8 @@ and `strategies/` modules.
         return
 
     st.subheader(f"{ticker} Backtest Results")
+    for warning in result.get("warnings", []):
+        st.warning(warning)
     render_metric_row(result)
     render_risk_dashboard_summary_section(result)
     render_risk_alerts_section(result)
@@ -1525,12 +1549,18 @@ The benchmark uses a simple buy-and-hold approach:
 2. Hold the same number of shares through the full historical period.
 3. Compare ending value, total return, and drawdown against the strategy.
 
+### Execution Model
+
+Signals are generated from a bar's close and executed on the **next bar**
+at that bar's close, so the backtest never trades on information that was
+not yet available (no lookahead). Transaction costs and slippage are
+modeled per trade using the sidebar basis-point settings and are deducted
+from trade proceeds.
+
 ### Current Limitations
 
-This first version does not yet include:
+This version does not yet include:
 
-- Transaction costs
-- Slippage
 - Taxes
 - Dividends
 - Short selling
