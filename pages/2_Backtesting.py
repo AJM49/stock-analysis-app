@@ -7,6 +7,11 @@ from backtesting.engine import BacktestEngine
 from strategies.buy_and_hold import BuyAndHoldStrategy
 from backtesting.comparison import compare_strategies
 from strategies.moving_average import MovingAverageCrossoverStrategy
+from strategies.strategy_registry import (
+    STRATEGY_REGISTRY,
+    build_strategy_from_params,
+)
+from backtesting.walk_forward import run_walk_forward
 from factors.technical import build_technical_factor_table
 from risk.risk_metrics import calculate_drawdown_series
 from risk.risk_metrics import calculate_rolling_volatility
@@ -1184,6 +1189,7 @@ def _apply_guided_experiment() -> None:
     if experiment is None:
         return
     params = experiment["params"]
+    st.session_state["backtest_strategy_id"] = "ma_crossover"
     st.session_state["backtest_ticker_input"] = params["ticker"]
     st.session_state["backtest_period_select"] = params["period"]
     st.session_state["backtest_short_window_input"] = int(params["short"])
@@ -1266,22 +1272,49 @@ and `strategies/` modules.
             key="backtest_starting_cash_input",
         )
 
-        short_window = st.number_input(
-            "Short Moving Average Window",
-            min_value=2,
-            max_value=100,
-            value=20,
-            step=1,
-            key="backtest_short_window_input",
+        strategy_id = st.selectbox(
+            "Strategy",
+            options=list(STRATEGY_REGISTRY.keys()),
+            format_func=lambda sid: STRATEGY_REGISTRY[sid]["label"],
+            key="backtest_strategy_id",
         )
 
-        long_window = st.number_input(
-            "Long Moving Average Window",
-            min_value=5,
-            max_value=300,
-            value=50,
-            step=1,
-            key="backtest_long_window_input",
+        # Param inputs built from the registry schema. MA keeps its
+        # historical widget keys so guided experiments prefill them.
+        _legacy_keys = {
+            "short_window": "backtest_short_window_input",
+            "long_window": "backtest_long_window_input",
+        }
+        strategy_params = {}
+        for _param in STRATEGY_REGISTRY[strategy_id]["params"]:
+            strategy_params[_param["name"]] = st.number_input(
+                _param["label"],
+                min_value=_param["min"],
+                max_value=_param["max"],
+                value=_param["default"],
+                step=_param["step"],
+                key=_legacy_keys.get(
+                    _param["name"],
+                    f"backtest_param_{strategy_id}_{_param['name']}",
+                ),
+            )
+        short_window = int(strategy_params.get("short_window", 20))
+        long_window = int(strategy_params.get("long_window", 50))
+
+        walk_forward_on = st.checkbox(
+            "Walk-forward split (train vs test)",
+            value=False,
+            key="backtest_walk_forward_on",
+            help="Run the same settings on the first part of the period "
+            "(train) and the later part it never saw (test).",
+        )
+        walk_forward_split = st.slider(
+            "Train share",
+            min_value=0.50,
+            max_value=0.85,
+            value=0.70,
+            step=0.05,
+            key="backtest_walk_forward_split",
         )
 
         trade_size_pct = st.slider(
@@ -1324,7 +1357,7 @@ and `strategies/` modules.
         st.warning("Enter a ticker symbol to run a backtest.")
         return
 
-    if short_window >= long_window:
+    if strategy_id == "ma_crossover" and short_window >= long_window:
         st.error("Short moving average window must be less than long moving average window.")
         return
 
@@ -1343,6 +1376,9 @@ and `strategies/` modules.
         starting_cash = saved["params"]["starting_cash"]
         short_window = saved["params"]["short_window"]
         long_window = saved["params"]["long_window"]
+        strategy_id = saved["params"].get("strategy_id", "ma_crossover")
+        strategy_params = saved["params"].get("strategy_params", {})
+        walk_forward_result = saved.get("walk_forward_result")
         trade_size_pct = saved["params"]["trade_size_pct"]
         transaction_cost_bps = saved["params"]["transaction_cost_bps"]
         slippage_bps = saved["params"]["slippage_bps"]
@@ -1360,9 +1396,8 @@ and `strategies/` modules.
                     st.error("No market data returned for this ticker and period.")
                     return
 
-                strategy = MovingAverageCrossoverStrategy(
-                    short_window=int(short_window),
-                    long_window=int(long_window),
+                strategy = build_strategy_from_params(
+                    strategy_id, dict(strategy_params)
                 )
 
                 # Second benchmark: SPY buy-and-hold over the same window.
@@ -1407,11 +1442,35 @@ and `strategies/` modules.
 
                 result = engine.run(price_data)
 
+                walk_forward_result = None
+                if walk_forward_on:
+                    try:
+                        walk_forward_result = run_walk_forward(
+                            price_data,
+                            strategy_factory=lambda: build_strategy_from_params(
+                                strategy_id, dict(strategy_params)
+                            ),
+                            ticker=ticker,
+                            split_pct=float(walk_forward_split),
+                            benchmark_price_data=benchmark_price_data,
+                            starting_cash=float(starting_cash),
+                            trade_size_pct=float(trade_size_pct),
+                            transaction_cost_bps=float(transaction_cost_bps),
+                            slippage_bps=float(slippage_bps),
+                        )
+                    except Exception as wf_error:
+                        st.warning(f"Walk-forward unavailable: {wf_error}")
+
     except Exception as error:
         st.error(f"Backtest failed: {error}")
         return
 
     journal_params = {
+        "strategy_id": strategy_id,
+        "strategy_params": {
+            k: float(v) if isinstance(v, float) else int(v)
+            for k, v in dict(strategy_params).items()
+        },
         "starting_cash": float(starting_cash),
         "short_window": int(short_window),
         "long_window": int(long_window),
@@ -1428,6 +1487,7 @@ and `strategies/` modules.
             "price_data": price_data,
             "benchmark_note": benchmark_note,
             "result": result,
+            "walk_forward_result": walk_forward_result,
         }
 
     st.subheader(f"{ticker} Backtest Results")
@@ -1446,6 +1506,41 @@ and `strategies/` modules.
         st.info(benchmark_note)
     render_metric_row(result)
     render_explainers()
+    if walk_forward_result:
+        st.subheader("Walk-Forward: Train vs Test")
+        st.caption(
+            "The test segment is data the strategy settings never saw. "
+            "If performance collapses there, the train result was "
+            "probably luck or overfitting \u2014 trust the test column more."
+        )
+        _wf = walk_forward_result
+        st.caption(
+            f"Split at {_wf['split_date']} \u00b7 train {_wf['train_rows']} bars "
+            f"\u00b7 test {_wf['test_rows']} bars"
+        )
+        def _fmt(v, suffix="%"):
+            return "n/a" if v is None else f"{v:.2f}{suffix}"
+        _rows = []
+        for _label, _key, _sfx in [
+            ("Total return", "total_return_pct", "%"),
+            ("Excess vs buy & hold", "strategy_excess_return_pct", "%"),
+            ("Excess vs SPY", "strategy_excess_vs_index_pct", "%"),
+            ("Max drawdown", "max_drawdown_pct", "%"),
+            ("Sharpe", "sharpe_ratio", ""),
+            ("Trades", "number_of_trades", ""),
+        ]:
+            _rows.append({
+                "Metric": _label,
+                "Train": _fmt(_wf["train"].get(_key), _sfx),
+                "Test": _fmt(_wf["test"].get(_key), _sfx),
+            })
+        st.dataframe(pd.DataFrame(_rows), hide_index=True,
+                     use_container_width=True)
+        _deg = _wf["degradation"]["return_delta_pct"]
+        if _deg is not None:
+            st.caption(
+                f"Return degradation (test \u2212 train): {_deg:+.2f} pts"
+            )
     st.caption(DISCLAIMER)
     render_save_to_journal(
         ticker=ticker,
@@ -1530,7 +1625,7 @@ and `strategies/` modules.
 
     signal_columns = [
         column
-        for column in ["Date", "Close", "short_ma", "long_ma", "signal"]
+        for column in ["Date", "Close", "short_ma", "long_ma", "rsi", "trailing_return", "signal"]
         if column in signals.columns
     ]
 

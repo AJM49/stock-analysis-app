@@ -32,6 +32,7 @@ class BacktestEngine:
         slippage_bps: float = 0.0,
         benchmark_price_data: pd.DataFrame | None = None,
         benchmark_ticker: str = "SPY",
+        signals_override: pd.DataFrame | None = None,
     ):
         if starting_cash <= 0:
             raise ValueError("starting_cash must be greater than 0")
@@ -63,19 +64,35 @@ class BacktestEngine:
         # not just holding the same ticker.
         self.benchmark_price_data = benchmark_price_data
         self.benchmark_ticker = benchmark_ticker.upper()
+        # Precomputed EXECUTED signals (already next-bar shifted),
+        # aligned row-for-row with the price_data passed to run().
+        # Used by walk-forward so indicator warmup uses pre-split bars
+        # and a signal on the last train bar executes on the first
+        # test bar. When set, the engine does NOT shift again.
+        self.signals_override = signals_override
 
     def run(self, price_data: pd.DataFrame) -> dict[str, Any]:
         """Run a backtest against standardized historical price data."""
         self._validate_price_data(price_data)
 
-        raw_signals = self.strategy.generate_signals(price_data)
+        if self.signals_override is not None:
+            if len(self.signals_override) != len(price_data):
+                raise ValueError(
+                    "signals_override must align row-for-row with price_data"
+                )
+            if "signal" not in self.signals_override.columns:
+                raise ValueError("signals_override must contain a signal column")
+            signals = self.signals_override.reset_index(drop=True).copy()
+            signals["signal"] = signals["signal"].fillna(0).astype(int)
+        else:
+            raw_signals = self.strategy.generate_signals(price_data)
 
-        # No lookahead: execute each signal on the next bar (see class
-        # docstring). Signals on the final bar never execute.
-        signals = raw_signals.copy()
-        signals["signal"] = (
-            signals["signal"].shift(1).fillna(0).astype(int)
-        )
+            # No lookahead: execute each signal on the next bar (see
+            # class docstring). Signals on the final bar never execute.
+            signals = raw_signals.copy()
+            signals["signal"] = (
+                signals["signal"].shift(1).fillna(0).astype(int)
+            )
 
         cash = self.starting_cash
         shares = 0.0
