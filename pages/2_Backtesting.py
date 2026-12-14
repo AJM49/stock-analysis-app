@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pandas as pd
 import streamlit as st
-import yfinance as yf
 
 from backtesting.engine import BacktestEngine
 from strategies.buy_and_hold import BuyAndHoldStrategy
@@ -11,6 +10,7 @@ from strategies.moving_average import MovingAverageCrossoverStrategy
 from factors.technical import build_technical_factor_table
 from risk.risk_metrics import calculate_drawdown_series
 from risk.risk_metrics import calculate_rolling_volatility
+from services.market_data_gateway import PriceHistory, get_price_history
 
 
 st.set_page_config(
@@ -20,49 +20,14 @@ st.set_page_config(
 )
 
 
-def normalize_yfinance_history(history: pd.DataFrame) -> pd.DataFrame:
-    """Normalize yfinance history into the standard backtesting schema."""
-    if history.empty:
-        return pd.DataFrame(
-            columns=["Date", "Open", "High", "Low", "Close", "Volume"]
-        )
+@st.cache_data(show_spinner=False, ttl=3600)
+def load_backtest_price_data(ticker: str, period: str) -> PriceHistory:
+    """Load price history via MarketDataGateway (cache-first, provenance).
 
-    normalized = history.reset_index()
-
-    if "Date" not in normalized.columns:
-        if "Datetime" in normalized.columns:
-            normalized = normalized.rename(columns={"Datetime": "Date"})
-
-    required_columns = ["Date", "Open", "High", "Low", "Close", "Volume"]
-
-    missing_columns = [
-        column
-        for column in required_columns
-        if column not in normalized.columns
-    ]
-
-    if missing_columns:
-        raise ValueError(f"Missing required market data columns: {missing_columns}")
-
-    normalized = normalized[required_columns].copy()
-    normalized["Date"] = pd.to_datetime(normalized["Date"])
-
-    for column in ["Open", "High", "Low", "Close", "Volume"]:
-        normalized[column] = pd.to_numeric(normalized[column], errors="coerce")
-
-    normalized = normalized.dropna(subset=["Close"])
-    normalized = normalized[normalized["Close"] > 0]
-
-    return normalized
-
-
-@st.cache_data(show_spinner=False)
-def load_backtest_price_data(ticker: str, period: str) -> pd.DataFrame:
-    """Load historical market data for backtesting."""
-    stock = yf.Ticker(ticker)
-    history = stock.history(period=period)
-
-    return normalize_yfinance_history(history)
+    cache_data ttl=3600 avoids a DB hit on every Streamlit rerun;
+    the gateway itself decides cache vs live and reports staleness.
+    """
+    return get_price_history(ticker, period)
 
 
 def build_risk_alerts(result: dict) -> pd.DataFrame:
@@ -1305,7 +1270,8 @@ and `strategies/` modules.
     benchmark_note = None
     try:
         with st.spinner("Loading market data and running backtest..."):
-            price_data = load_backtest_price_data(ticker=ticker, period=period)
+            price_history = load_backtest_price_data(ticker=ticker, period=period)
+            price_data = price_history.data
 
             if price_data.empty:
                 st.error("No market data returned for this ticker and period.")
@@ -1330,7 +1296,7 @@ and `strategies/` modules.
                 try:
                     spy_data = load_backtest_price_data(
                         ticker="SPY", period=period
-                    )
+                    ).data
                     if spy_data is not None and not spy_data.empty:
                         benchmark_price_data = spy_data
                     else:
@@ -1363,6 +1329,15 @@ and `strategies/` modules.
         return
 
     st.subheader(f"{ticker} Backtest Results")
+    st.caption(
+        f"Data: {price_history.ticker} \u00b7 source {price_history.source} "
+        f"\u00b7 as of {price_history.as_of} \u00b7 {price_history.rows} rows"
+    )
+    if price_history.stale:
+        st.warning(
+            f"Price data may be stale (newest bar {price_history.as_of}); "
+            "live refresh was unavailable, showing cached data."
+        )
     for warning in result.get("warnings", []):
         st.warning(warning)
     if benchmark_note:
