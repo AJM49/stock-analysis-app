@@ -47,7 +47,12 @@ from ui_components import render_price_chart
 from ui_components import render_risk_dashboard
 from app_metadata import BUILD_LABEL
 from ui.portfolio_workspace import render_portfolio_workspace
-from ui.owner_access import is_owner, render_owner_access, require_owner
+from ui.owner_access import (
+    can_trigger_provider_refresh,
+    is_owner,
+    render_owner_access,
+    require_owner,
+)
 
 st.set_page_config(
     page_title=APP_PAGE_TITLE,
@@ -131,20 +136,30 @@ if owner_access:
 st.divider()
 
 try:
+    provider_refresh_allowed = can_trigger_provider_refresh()
     cache_only_mode = st.checkbox(
         "Use cached data only",
         value=True,
+        disabled=not provider_refresh_allowed,
         help="Uncheck to enable a one-request refresh for the selected ticker.",
     )
+    if not provider_refresh_allowed:
+        # Demo visitors read the shared cache; they must not spend the
+        # owner's provider quota or write to the shared Neon cache.
+        cache_only_mode = True
+        st.caption(
+            "Demo mode: cached data only. Provider refresh is owner-only "
+            "so visitors cannot spend the shared data quota."
+        )
 
     refresh_requested = st.button(
         f"Refresh {ticker} daily prices",
         help="Requests daily prices for this ticker only. Does not refresh fundamentals.",
-        disabled=cache_only_mode,
+        disabled=cache_only_mode or not provider_refresh_allowed,
     )
 
     fresh_history, refresh_error = (None, None)
-    if refresh_requested:
+    if refresh_requested and provider_refresh_allowed:
         fresh_history, refresh_error = refresh_daily_prices(ticker, period)
         if refresh_error:
             reason = get_user_safe_market_data_error(
@@ -153,11 +168,12 @@ try:
             st.warning(f"{ticker} refresh failed: {reason}")
 
     refresh_outcome = None
-    if st.button(
+    fundamentals_refresh_requested = st.button(
         f"Refresh {ticker} company fundamentals",
         help="Requests the company overview separately from the daily price.",
-        disabled=cache_only_mode,
-    ):
+        disabled=cache_only_mode or not provider_refresh_allowed,
+    )
+    if fundamentals_refresh_requested and provider_refresh_allowed:
         attempt_time = utc_now()
         fundamentals_error = refresh_company_fundamentals(ticker)
         refresh_outcome = (
@@ -176,7 +192,7 @@ try:
     info = stock_result.info
     history = stock_result.history
     source = "Neon cache"
-    if refresh_requested and not refresh_error:
+    if refresh_requested and provider_refresh_allowed and not refresh_error:
         fresh_price, fresh_date, _ = latest_dated_close(fresh_history)
         _, cached_date, _ = latest_dated_close(history)
         if fresh_price is not None and (cached_date is None or fresh_date >= cached_date):

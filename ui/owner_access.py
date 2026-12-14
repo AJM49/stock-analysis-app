@@ -61,6 +61,23 @@ def is_owner() -> bool:
     return bool(owner) and matches_owner(st.user.to_dict(), owner, time())
 
 
+def access_mode() -> str:
+    """Return "owner", "demo", or "unconfigured".
+
+    Demo restrictions apply only when owner sign-in is configured and the
+    visitor is not the owner. An unconfigured local/dev run keeps full
+    access so the owner is never locked out of their own machine.
+    """
+    if not configured_owner_email():
+        return "unconfigured"
+    return "owner" if is_owner() else "demo"
+
+
+def can_trigger_provider_refresh() -> bool:
+    """Demo visitors must not spend provider quota or write shared cache."""
+    return access_mode() != "demo"
+
+
 def render_owner_access() -> None:
     """Offer sign-in or sign-out without revealing the allowlisted account."""
     if not configured_owner_email():
