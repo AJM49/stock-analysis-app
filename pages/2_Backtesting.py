@@ -341,6 +341,18 @@ def build_risk_report_text(result: dict) -> str:
         f"Total Return: {result['total_return_pct']:.2f}%",
         f"Benchmark Return: {result['benchmark_total_return_pct']:.2f}%",
         f"Strategy Excess Return: {result['strategy_excess_return_pct']:.2f}%",
+    ]
+
+    if result.get("index_benchmark_total_return_pct") is not None:
+        index_ticker = result.get("index_benchmark_ticker") or "SPY"
+        lines += [
+            f"{index_ticker} Return: "
+            f"{result['index_benchmark_total_return_pct']:.2f}%",
+            f"Strategy Excess vs {index_ticker}: "
+            f"{result['strategy_excess_vs_index_pct']:.2f}%",
+        ]
+
+    lines += [
         "",
         "Risk Metrics",
         f"Annualized Return: {result['annualized_return_pct']:.2f}%",
@@ -381,6 +393,16 @@ def build_risk_report_dataframe(result: dict) -> pd.DataFrame:
         {"Category": "Backtest", "Metric": "Total Return %", "Value": result["total_return_pct"]},
         {"Category": "Backtest", "Metric": "Benchmark Return %", "Value": result["benchmark_total_return_pct"]},
         {"Category": "Backtest", "Metric": "Strategy Excess Return %", "Value": result["strategy_excess_return_pct"]},
+        {
+            "Category": "Backtest",
+            "Metric": f"{result.get('index_benchmark_ticker') or 'SPY'} Return %",
+            "Value": result.get("index_benchmark_total_return_pct"),
+        },
+        {
+            "Category": "Backtest",
+            "Metric": f"Strategy Excess vs {result.get('index_benchmark_ticker') or 'SPY'} %",
+            "Value": result.get("strategy_excess_vs_index_pct"),
+        },
         {"Category": "Risk", "Metric": "Annualized Return %", "Value": result["annualized_return_pct"]},
         {"Category": "Risk", "Metric": "Annualized Volatility %", "Value": result["annualized_volatility_pct"]},
         {"Category": "Risk", "Metric": "Sharpe Ratio", "Value": result["sharpe_ratio"]},
@@ -881,9 +903,34 @@ def render_metric_row(result: dict) -> None:
         f"{result['strategy_excess_return_pct']:.2f}%",
     )
 
+    index_ticker = result.get("index_benchmark_ticker") or "SPY"
+    if result.get("index_benchmark_total_return_pct") is not None:
+        index_col1, index_col2, index_col3, index_col4 = st.columns(4)
+
+        index_col1.metric(
+            f"{index_ticker} Ending Value",
+            f"${result['index_benchmark_ending_value']:,.2f}",
+        )
+
+        index_col2.metric(
+            f"{index_ticker} Return",
+            f"{result['index_benchmark_total_return_pct']:.2f}%",
+        )
+
+        index_col3.metric(
+            f"{index_ticker} Drawdown",
+            f"{result['index_benchmark_max_drawdown_pct']:.2f}%",
+        )
+
+        index_col4.metric(
+            f"Excess vs {index_ticker}",
+            f"{result['strategy_excess_vs_index_pct']:.2f}%",
+        )
+
     st.caption(
         f"Strategy: {result['strategy_name']} | "
-        f"Benchmark: {result['benchmark_name']}"
+        f"Benchmark: {result['benchmark_name']} | "
+        f"Index benchmark: {index_ticker} buy-and-hold"
     )
 
 
@@ -1255,6 +1302,7 @@ and `strategies/` modules.
         st.info("Set your parameters in the sidebar, then click Run Backtest.")
         return
 
+    benchmark_note = None
     try:
         with st.spinner("Loading market data and running backtest..."):
             price_data = load_backtest_price_data(ticker=ticker, period=period)
@@ -1268,6 +1316,35 @@ and `strategies/` modules.
                 long_window=int(long_window),
             )
 
+            # Second benchmark: SPY buy-and-hold over the same window.
+            # A failed fetch must not kill the backtest itself.
+            benchmark_price_data = None
+            benchmark_note = None
+            if ticker == "SPY":
+                benchmark_note = (
+                    "Index benchmark skipped: the backtested ticker is "
+                    "SPY itself, so the buy-and-hold benchmark above is "
+                    "already the index comparison."
+                )
+            else:
+                try:
+                    spy_data = load_backtest_price_data(
+                        ticker="SPY", period=period
+                    )
+                    if spy_data is not None and not spy_data.empty:
+                        benchmark_price_data = spy_data
+                    else:
+                        benchmark_note = (
+                            "SPY index benchmark unavailable (no data "
+                            "returned); showing same-ticker buy-and-hold "
+                            "only."
+                        )
+                except Exception:
+                    benchmark_note = (
+                        "SPY index benchmark unavailable (fetch failed); "
+                        "showing same-ticker buy-and-hold only."
+                    )
+
             engine = BacktestEngine(
                 strategy=strategy,
                 ticker=ticker,
@@ -1275,6 +1352,8 @@ and `strategies/` modules.
                 trade_size_pct=float(trade_size_pct),
                 transaction_cost_bps=float(transaction_cost_bps),
                 slippage_bps=float(slippage_bps),
+                benchmark_price_data=benchmark_price_data,
+                benchmark_ticker="SPY",
             )
 
             result = engine.run(price_data)
@@ -1286,6 +1365,8 @@ and `strategies/` modules.
     st.subheader(f"{ticker} Backtest Results")
     for warning in result.get("warnings", []):
         st.warning(warning)
+    if benchmark_note:
+        st.info(benchmark_note)
     render_metric_row(result)
     render_risk_dashboard_summary_section(result)
     render_risk_alerts_section(result)
@@ -1319,9 +1400,27 @@ and `strategies/` modules.
             benchmark_chart,
             on="Date",
             how="inner",
-        ).set_index("Date")
+        )
 
-        st.line_chart(chart_data)
+        index_equity_curve = result.get("index_equity_curve")
+        if index_equity_curve is not None and not index_equity_curve.empty:
+            index_ticker = result.get("index_benchmark_ticker") or "SPY"
+            index_chart = index_equity_curve[
+                ["Date", "benchmark_total_value"]
+            ].copy()
+            index_chart = index_chart.rename(
+                columns={
+                    "benchmark_total_value": f"{index_ticker} Buy-and-Hold"
+                }
+            )
+            # Left join: SPY missing a date must not drop strategy rows.
+            chart_data = chart_data.merge(
+                index_chart,
+                on="Date",
+                how="left",
+            )
+
+        st.line_chart(chart_data.set_index("Date"))
     elif not equity_curve.empty:
         chart_data = equity_curve.set_index("Date")[["total_value"]]
         st.line_chart(chart_data)
@@ -1548,6 +1647,12 @@ The benchmark uses a simple buy-and-hold approach:
 1. Invest all starting cash at the first available close price.
 2. Hold the same number of shares through the full historical period.
 3. Compare ending value, total return, and drawdown against the strategy.
+
+A second benchmark runs the same buy-and-hold on **SPY** over the exact
+same date window. Beating buy-and-hold on the same ticker is one bar;
+beating the index ("Excess vs SPY") is the one that matters. If SPY data
+cannot be loaded, the backtest still runs with the same-ticker benchmark
+only, and the page says so.
 
 ### Execution Model
 

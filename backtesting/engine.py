@@ -30,6 +30,8 @@ class BacktestEngine:
         trade_size_pct: float = 1.0,
         transaction_cost_bps: float = 0.0,
         slippage_bps: float = 0.0,
+        benchmark_price_data: pd.DataFrame | None = None,
+        benchmark_ticker: str = "SPY",
     ):
         if starting_cash <= 0:
             raise ValueError("starting_cash must be greater than 0")
@@ -56,6 +58,11 @@ class BacktestEngine:
 
         self.transaction_cost_bps = float(transaction_cost_bps)
         self.slippage_bps = float(slippage_bps)
+        # Optional second benchmark (e.g. SPY): buy-and-hold on an index
+        # over the same window, so the strategy must beat the market,
+        # not just holding the same ticker.
+        self.benchmark_price_data = benchmark_price_data
+        self.benchmark_ticker = benchmark_ticker.upper()
 
     def run(self, price_data: pd.DataFrame) -> dict[str, Any]:
         """Run a backtest against standardized historical price data."""
@@ -228,6 +235,12 @@ class BacktestEngine:
                 "simply reflects uninvested cash."
             )
 
+        index_benchmark = self._run_index_benchmark(
+            price_data=price_data,
+            total_return_pct=total_return,
+            warnings=warnings,
+        )
+
         result = {
             "ticker": self.ticker,
             "strategy_name": self.strategy.name,
@@ -248,6 +261,20 @@ class BacktestEngine:
             "benchmark_total_return_pct": benchmark_result["benchmark_total_return_pct"],
             "benchmark_max_drawdown_pct": benchmark_result["benchmark_max_drawdown_pct"],
             "strategy_excess_return_pct": strategy_excess_return_pct,
+            "index_benchmark_ticker": index_benchmark["index_benchmark_ticker"],
+            "index_benchmark_ending_value": index_benchmark[
+                "index_benchmark_ending_value"
+            ],
+            "index_benchmark_total_return_pct": index_benchmark[
+                "index_benchmark_total_return_pct"
+            ],
+            "index_benchmark_max_drawdown_pct": index_benchmark[
+                "index_benchmark_max_drawdown_pct"
+            ],
+            "strategy_excess_vs_index_pct": index_benchmark[
+                "strategy_excess_vs_index_pct"
+            ],
+            "index_equity_curve": index_benchmark["index_equity_curve"],
             "annualized_return_pct": risk_metrics["annualized_return_pct"],
             "annualized_volatility_pct": risk_metrics["annualized_volatility_pct"],
             "sharpe_ratio": risk_metrics["sharpe_ratio"],
@@ -271,6 +298,94 @@ class BacktestEngine:
         }
 
         return result
+
+    def _run_index_benchmark(
+        self,
+        price_data: pd.DataFrame,
+        total_return_pct: float,
+        warnings: list[str],
+    ) -> dict[str, Any]:
+        """Buy-and-hold on the index benchmark over the same window.
+
+        Returns None metrics (and an empty curve) when no benchmark data
+        was supplied, so callers can guard on a single None check.
+        Invalid supplied data raises, same as invalid price data; the
+        page is responsible for degrading gracefully on fetch failure.
+        """
+        unavailable: dict[str, Any] = {
+            "index_benchmark_ticker": None,
+            "index_benchmark_ending_value": None,
+            "index_benchmark_total_return_pct": None,
+            "index_benchmark_max_drawdown_pct": None,
+            "strategy_excess_vs_index_pct": None,
+            "index_equity_curve": pd.DataFrame(),
+        }
+
+        if self.benchmark_price_data is None:
+            return unavailable
+
+        # Data was supplied, so name the benchmark even if it turns out
+        # unusable for this window.
+        unavailable["index_benchmark_ticker"] = self.benchmark_ticker
+
+        if self.benchmark_price_data.empty:
+            warnings.append(
+                f"Index benchmark ({self.benchmark_ticker}) unavailable "
+                "for this window; no benchmark data was returned."
+            )
+            return unavailable
+
+        self._validate_price_data(self.benchmark_price_data)
+
+        # Align to the strategy's window: same start/end dates, so the
+        # comparison is apples-to-apples.
+        benchmark_data = self.benchmark_price_data.copy()
+        benchmark_data["Date"] = pd.to_datetime(benchmark_data["Date"])
+        price_dates = pd.to_datetime(price_data["Date"])
+        window_start, window_end = price_dates.min(), price_dates.max()
+
+        benchmark_data = benchmark_data[
+            (benchmark_data["Date"] >= window_start)
+            & (benchmark_data["Date"] <= window_end)
+        ].sort_values("Date")
+
+        if len(benchmark_data) < 2:
+            warnings.append(
+                f"Index benchmark ({self.benchmark_ticker}) unavailable "
+                "for this window; fewer than two benchmark bars fall "
+                "inside the backtest period."
+            )
+            return unavailable
+
+        if benchmark_data["Date"].iloc[0] > window_start:
+            warnings.append(
+                f"Index benchmark ({self.benchmark_ticker}) history starts "
+                f"{benchmark_data['Date'].iloc[0].date()}, after the "
+                f"backtest start ({window_start.date()}); the index "
+                "comparison covers a shorter window than the strategy."
+            )
+
+        index_result = run_buy_and_hold_benchmark(
+            price_data=benchmark_data,
+            starting_cash=self.starting_cash,
+        )
+
+        return {
+            "index_benchmark_ticker": self.benchmark_ticker,
+            "index_benchmark_ending_value": index_result[
+                "benchmark_ending_value"
+            ],
+            "index_benchmark_total_return_pct": index_result[
+                "benchmark_total_return_pct"
+            ],
+            "index_benchmark_max_drawdown_pct": index_result[
+                "benchmark_max_drawdown_pct"
+            ],
+            "strategy_excess_vs_index_pct": (
+                total_return_pct - index_result["benchmark_total_return_pct"]
+            ),
+            "index_equity_curve": index_result["benchmark_equity_curve"],
+        }
 
     @staticmethod
     def _build_trade_metrics(

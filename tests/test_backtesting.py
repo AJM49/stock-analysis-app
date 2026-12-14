@@ -184,3 +184,106 @@ def test_invalid_cost_bps_rejected() -> None:
             pass
         else:
             raise AssertionError(f"Expected ValueError for {kwargs}")
+
+
+def build_benchmark_price_data(dates, closes) -> pd.DataFrame:
+    """Standardized benchmark data with known closes for exact math."""
+    return pd.DataFrame(
+        {
+            "Date": pd.to_datetime(dates),
+            "Open": closes,
+            "High": closes,
+            "Low": closes,
+            "Close": closes,
+            "Volume": [1_000_000 for _ in closes],
+        }
+    )
+
+
+def test_index_benchmark_math_and_excess() -> None:
+    # Price window 2026-01-01..2026-03-21 (80 bars). SPY 400 -> 440 = +10%.
+    price_data = build_sample_price_data()
+    benchmark_data = build_benchmark_price_data(
+        ["2026-01-01", "2026-02-01", "2026-03-21"],
+        [400.0, 420.0, 440.0],
+    )
+    strategy = MovingAverageCrossoverStrategy(short_window=5, long_window=20)
+    engine = BacktestEngine(
+        strategy=strategy,
+        ticker="AAPL",
+        starting_cash=10_000,
+        benchmark_price_data=benchmark_data,
+    )
+
+    result = engine.run(price_data)
+
+    assert result["index_benchmark_ticker"] == "SPY"
+    assert result["index_benchmark_ending_value"] == 11_000.0
+    assert result["index_benchmark_total_return_pct"] == 10.0
+    assert result["index_benchmark_max_drawdown_pct"] == 0.0
+    assert result["strategy_excess_vs_index_pct"] == (
+        result["total_return_pct"] - 10.0
+    )
+    assert len(result["index_equity_curve"]) == 3
+
+
+def test_index_benchmark_absent_returns_none_keys() -> None:
+    price_data = build_sample_price_data()
+    strategy = MovingAverageCrossoverStrategy(short_window=5, long_window=20)
+    engine = BacktestEngine(strategy=strategy, ticker="AAPL")
+
+    result = engine.run(price_data)
+
+    assert result["index_benchmark_ticker"] is None
+    assert result["index_benchmark_ending_value"] is None
+    assert result["index_benchmark_total_return_pct"] is None
+    assert result["index_benchmark_max_drawdown_pct"] is None
+    assert result["strategy_excess_vs_index_pct"] is None
+    assert result["index_equity_curve"].empty
+    assert not any("Index benchmark" in w for w in result["warnings"])
+
+
+def test_index_benchmark_clipped_to_price_window() -> None:
+    # Benchmark extends beyond both ends; only in-window bars count,
+    # so the return is 400 -> 440 (+10%), not 100 -> 1000.
+    price_data = build_sample_price_data()
+    benchmark_data = build_benchmark_price_data(
+        ["2025-12-01", "2026-01-01", "2026-03-21", "2026-06-01"],
+        [100.0, 400.0, 440.0, 1000.0],
+    )
+    strategy = MovingAverageCrossoverStrategy(short_window=5, long_window=20)
+    engine = BacktestEngine(
+        strategy=strategy,
+        ticker="AAPL",
+        starting_cash=10_000,
+        benchmark_price_data=benchmark_data,
+    )
+
+    result = engine.run(price_data)
+
+    assert result["index_benchmark_total_return_pct"] == 10.0
+    assert len(result["index_equity_curve"]) == 2
+
+
+def test_index_benchmark_outside_window_unavailable_with_warning() -> None:
+    price_data = build_sample_price_data()  # Jan-Mar 2026
+    benchmark_data = build_benchmark_price_data(
+        ["2025-01-01", "2025-02-01"],
+        [400.0, 440.0],
+    )
+    strategy = MovingAverageCrossoverStrategy(short_window=5, long_window=20)
+    engine = BacktestEngine(
+        strategy=strategy,
+        ticker="AAPL",
+        benchmark_price_data=benchmark_data,
+    )
+
+    result = engine.run(price_data)
+
+    assert result["index_benchmark_ticker"] == "SPY"
+    assert result["index_benchmark_total_return_pct"] is None
+    assert result["strategy_excess_vs_index_pct"] is None
+    assert result["index_equity_curve"].empty
+    assert any(
+        "Index benchmark (SPY) unavailable" in w for w in result["warnings"]
+    )
