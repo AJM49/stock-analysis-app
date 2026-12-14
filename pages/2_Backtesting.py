@@ -11,6 +11,7 @@ from factors.technical import build_technical_factor_table
 from risk.risk_metrics import calculate_drawdown_series
 from risk.risk_metrics import calculate_rolling_volatility
 from services.market_data_gateway import PriceHistory, get_price_history
+from ui.research_journal_panel import render_journal, render_save_to_journal
 from ui.learn_content import (
     DISCLAIMER,
     GUIDED_EXPERIMENTS,
@@ -1327,70 +1328,107 @@ and `strategies/` modules.
         st.error("Short moving average window must be less than long moving average window.")
         return
 
-    if not run_backtest:
+    if not run_backtest and "backtest_last_run" not in st.session_state:
         st.info("Set your parameters in the sidebar, then click Run Backtest.")
+        render_journal()
         return
 
     benchmark_note = None
+    if not run_backtest:
+        # Rerun from a journal button etc.: restore the last run instead
+        # of losing results (run_backtest is only True on its own click).
+        saved = st.session_state["backtest_last_run"]
+        ticker = saved["ticker"]
+        period = saved["period"]
+        starting_cash = saved["params"]["starting_cash"]
+        short_window = saved["params"]["short_window"]
+        long_window = saved["params"]["long_window"]
+        trade_size_pct = saved["params"]["trade_size_pct"]
+        transaction_cost_bps = saved["params"]["transaction_cost_bps"]
+        slippage_bps = saved["params"]["slippage_bps"]
+        price_history = saved["price_history"]
+        price_data = saved["price_data"]
+        benchmark_note = saved["benchmark_note"]
+        result = saved["result"]
     try:
-        with st.spinner("Loading market data and running backtest..."):
-            price_history = load_backtest_price_data(ticker=ticker, period=period)
-            price_data = price_history.data
+        if run_backtest:
+            with st.spinner("Loading market data and running backtest..."):
+                price_history = load_backtest_price_data(ticker=ticker, period=period)
+                price_data = price_history.data
 
-            if price_data.empty:
-                st.error("No market data returned for this ticker and period.")
-                return
+                if price_data.empty:
+                    st.error("No market data returned for this ticker and period.")
+                    return
 
-            strategy = MovingAverageCrossoverStrategy(
-                short_window=int(short_window),
-                long_window=int(long_window),
-            )
-
-            # Second benchmark: SPY buy-and-hold over the same window.
-            # A failed fetch must not kill the backtest itself.
-            benchmark_price_data = None
-            benchmark_note = None
-            if ticker == "SPY":
-                benchmark_note = (
-                    "Index benchmark skipped: the backtested ticker is "
-                    "SPY itself, so the buy-and-hold benchmark above is "
-                    "already the index comparison."
+                strategy = MovingAverageCrossoverStrategy(
+                    short_window=int(short_window),
+                    long_window=int(long_window),
                 )
-            else:
-                try:
-                    spy_data = load_backtest_price_data(
-                        ticker="SPY", period=period
-                    ).data
-                    if spy_data is not None and not spy_data.empty:
-                        benchmark_price_data = spy_data
-                    else:
-                        benchmark_note = (
-                            "SPY index benchmark unavailable (no data "
-                            "returned); showing same-ticker buy-and-hold "
-                            "only."
-                        )
-                except Exception:
+
+                # Second benchmark: SPY buy-and-hold over the same window.
+                # A failed fetch must not kill the backtest itself.
+                benchmark_price_data = None
+                benchmark_note = None
+                if ticker == "SPY":
                     benchmark_note = (
-                        "SPY index benchmark unavailable (fetch failed); "
-                        "showing same-ticker buy-and-hold only."
+                        "Index benchmark skipped: the backtested ticker is "
+                        "SPY itself, so the buy-and-hold benchmark above is "
+                        "already the index comparison."
                     )
+                else:
+                    try:
+                        spy_data = load_backtest_price_data(
+                            ticker="SPY", period=period
+                        ).data
+                        if spy_data is not None and not spy_data.empty:
+                            benchmark_price_data = spy_data
+                        else:
+                            benchmark_note = (
+                                "SPY index benchmark unavailable (no data "
+                                "returned); showing same-ticker buy-and-hold "
+                                "only."
+                            )
+                    except Exception:
+                        benchmark_note = (
+                            "SPY index benchmark unavailable (fetch failed); "
+                            "showing same-ticker buy-and-hold only."
+                        )
 
-            engine = BacktestEngine(
-                strategy=strategy,
-                ticker=ticker,
-                starting_cash=float(starting_cash),
-                trade_size_pct=float(trade_size_pct),
-                transaction_cost_bps=float(transaction_cost_bps),
-                slippage_bps=float(slippage_bps),
-                benchmark_price_data=benchmark_price_data,
-                benchmark_ticker="SPY",
-            )
+                engine = BacktestEngine(
+                    strategy=strategy,
+                    ticker=ticker,
+                    starting_cash=float(starting_cash),
+                    trade_size_pct=float(trade_size_pct),
+                    transaction_cost_bps=float(transaction_cost_bps),
+                    slippage_bps=float(slippage_bps),
+                    benchmark_price_data=benchmark_price_data,
+                    benchmark_ticker="SPY",
+                )
 
-            result = engine.run(price_data)
+                result = engine.run(price_data)
 
     except Exception as error:
         st.error(f"Backtest failed: {error}")
         return
+
+    journal_params = {
+        "starting_cash": float(starting_cash),
+        "short_window": int(short_window),
+        "long_window": int(long_window),
+        "trade_size_pct": float(trade_size_pct),
+        "transaction_cost_bps": float(transaction_cost_bps),
+        "slippage_bps": float(slippage_bps),
+    }
+    if run_backtest:
+        st.session_state["backtest_last_run"] = {
+            "ticker": ticker,
+            "period": period,
+            "params": journal_params,
+            "price_history": price_history,
+            "price_data": price_data,
+            "benchmark_note": benchmark_note,
+            "result": result,
+        }
 
     st.subheader(f"{ticker} Backtest Results")
     st.caption(
@@ -1409,6 +1447,15 @@ and `strategies/` modules.
     render_metric_row(result)
     render_explainers()
     st.caption(DISCLAIMER)
+    render_save_to_journal(
+        ticker=ticker,
+        period=period,
+        params=journal_params,
+        result=result,
+        data_source=price_history.source,
+        data_as_of=price_history.as_of,
+    )
+    render_journal()
     render_risk_dashboard_summary_section(result)
     render_risk_alerts_section(result)
     render_risk_metric_section(result)

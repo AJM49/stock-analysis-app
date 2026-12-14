@@ -728,3 +728,25 @@ class PortfolioScenario(Base):
     scenario_risk_level = Column(String, nullable=True)
     scenario_decision = Column(String, nullable=True)
     scenario_notes = Column(Text, nullable=True)
+
+
+class ResearchJournalEntry(Base):
+    """Saved backtest run: params, headline metrics, and a user note.
+
+    Params/metrics are JSON text so new strategies/metrics need no
+    migration. Provenance (data_source/data_as_of) records what data
+    the run actually saw.
+    """
+
+    __tablename__ = "research_journal_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
+    ticker = Column(String, nullable=False, index=True)
+    period = Column(String, nullable=False)
+    strategy_name = Column(String, nullable=False)
+    params_json = Column(Text, nullable=False, default="{}")
+    metrics_json = Column(Text, nullable=False, default="{}")
+    note = Column(Text, nullable=True)
+    data_source = Column(String, nullable=True)
+    data_as_of = Column(Date, nullable=True)
