@@ -11,6 +11,13 @@ from factors.technical import build_technical_factor_table
 from risk.risk_metrics import calculate_drawdown_series
 from risk.risk_metrics import calculate_rolling_volatility
 from services.market_data_gateway import PriceHistory, get_price_history
+from ui.learn_content import (
+    DISCLAIMER,
+    GUIDED_EXPERIMENTS,
+    METRIC_EXPLAINERS,
+    RESULT_EXPLAINER_KEYS,
+    experiment_by_id,
+)
 
 
 st.set_page_config(
@@ -1162,6 +1169,41 @@ This section uses the reusable `factors/technical.py` module. These indicators c
         )
 
 
+def _apply_guided_experiment() -> None:
+    """Prefill sidebar widgets from the chosen guided experiment.
+
+    Runs as the selectbox on_change callback, i.e. before the script reruns
+    and before the target widgets instantiate — the standard Streamlit way
+    to set widget values via session_state without warnings.
+    """
+    experiment_id = st.session_state.get("backtest_guided_experiment")
+    if not experiment_id:
+        return
+    experiment = experiment_by_id(experiment_id)
+    if experiment is None:
+        return
+    params = experiment["params"]
+    st.session_state["backtest_ticker_input"] = params["ticker"]
+    st.session_state["backtest_period_select"] = params["period"]
+    st.session_state["backtest_short_window_input"] = int(params["short"])
+    st.session_state["backtest_long_window_input"] = int(params["long"])
+    st.session_state["backtest_transaction_cost_bps_input"] = float(
+        params["cost_bps"]
+    )
+    st.session_state["backtest_slippage_bps_input"] = float(
+        params["slippage_bps"]
+    )
+
+
+def render_explainers() -> None:
+    """Plain-English explanations for the metrics on this page."""
+    with st.expander("Explain these numbers"):
+        for key in RESULT_EXPLAINER_KEYS:
+            title, plain_english, watch_out = METRIC_EXPLAINERS[key]
+            st.markdown(f"**{title}** — {plain_english}")
+            st.caption(f"Watch out: {watch_out}")
+
+
 def render_backtesting_page() -> None:
     """Render the Streamlit backtesting page."""
     st.title("Backtesting Lab")
@@ -1176,8 +1218,30 @@ and `strategies/` modules.
 """
     )
 
+    st.caption(DISCLAIMER)
+
     with st.sidebar:
         st.header("Backtest Settings")
+
+        experiment_id = st.selectbox(
+            "Guided experiments",
+            options=[None] + [e["id"] for e in GUIDED_EXPERIMENTS],
+            format_func=lambda value: (
+                "None — set my own parameters"
+                if value is None
+                else experiment_by_id(value)["title"]
+            ),
+            key="backtest_guided_experiment",
+            on_change=_apply_guided_experiment,
+            help="Prefills the settings below with a teaching example. "
+            "You can still change anything afterwards.",
+        )
+
+        if experiment_id:
+            experiment = experiment_by_id(experiment_id)
+            with st.expander("About this experiment", expanded=True):
+                st.write(experiment["lesson"])
+                st.caption(f"What to watch: {experiment['what_to_watch']}")
 
         ticker = st.text_input(
             "Ticker",
@@ -1343,6 +1407,8 @@ and `strategies/` modules.
     if benchmark_note:
         st.info(benchmark_note)
     render_metric_row(result)
+    render_explainers()
+    st.caption(DISCLAIMER)
     render_risk_dashboard_summary_section(result)
     render_risk_alerts_section(result)
     render_risk_metric_section(result)
