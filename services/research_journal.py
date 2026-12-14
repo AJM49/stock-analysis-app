@@ -82,6 +82,36 @@ def _coerce_date(value) -> date | None:
         return None
 
 
+def redact_entries(entries: list[dict]) -> list[dict]:
+    """Copy entries with notes removed (demo-mode privacy).
+
+    Metrics/params stay visible so demo users can learn from saved
+    runs; the owner's free-text notes do not.
+    """
+    redacted = []
+    for entry in entries:
+        copy = dict(entry)
+        copy["note"] = ""
+        redacted.append(copy)
+    return redacted
+
+
+def _audit(action, actor, details, session_factory, audit_recorder):
+    """Best-effort audit; failure never blocks the journal operation."""
+    try:
+        if audit_recorder is not None:
+            audit_recorder(action, actor, details)
+        else:
+            from services.audit_log import record_audit
+
+            record_audit(
+                action, actor=actor, details=details,
+                session_factory=session_factory,
+            )
+    except Exception:
+        pass
+
+
 def save_entry(
     ticker: str,
     period: str,
@@ -92,7 +122,9 @@ def save_entry(
     data_source: str | None = None,
     data_as_of=None,
     *,
+    actor: str = "owner",
     session_factory: Callable | None = None,
+    audit_recorder: Callable | None = None,
 ) -> int | None:
     """Save one journal entry; return its id, or None on failure."""
     factory = session_factory or _default_session_factory
@@ -114,7 +146,14 @@ def save_entry(
         )
         session.add(entry)
         session.commit()
-        return int(entry.id)
+        entry_id = int(entry.id)
+        _audit(
+            "journal.save", actor,
+            {"entry_id": entry_id, "ticker": entry.ticker,
+             "period": entry.period},
+            session_factory, audit_recorder,
+        )
+        return entry_id
     except Exception:
         if session is not None:
             try:
@@ -188,7 +227,9 @@ def list_entries(
 def delete_entry(
     entry_id: int,
     *,
+    actor: str = "owner",
     session_factory: Callable | None = None,
+    audit_recorder: Callable | None = None,
 ) -> bool:
     factory = session_factory or _default_session_factory
     session = None
@@ -204,8 +245,14 @@ def delete_entry(
         )
         if entry is None:
             return False
+        ticker = entry.ticker
         session.delete(entry)
         session.commit()
+        _audit(
+            "journal.delete", actor,
+            {"entry_id": int(entry_id), "ticker": ticker},
+            session_factory, audit_recorder,
+        )
         return True
     except Exception:
         if session is not None:

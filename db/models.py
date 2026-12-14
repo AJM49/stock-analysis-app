@@ -750,3 +750,15 @@ class ResearchJournalEntry(Base):
     note = Column(Text, nullable=True)
     data_source = Column(String, nullable=True)
     data_as_of = Column(Date, nullable=True)
+
+
+class AuditLogEntry(Base):
+    """Append-only record of writes to shared app state (journal etc.)."""
+
+    __tablename__ = "audit_log"
+
+    id = Column(Integer, primary_key=True, index=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
+    actor = Column(String, nullable=False)  # owner | demo | system
+    action = Column(String, nullable=False)
+    details_json = Column(Text, nullable=False, default="{}")

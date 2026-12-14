@@ -17,6 +17,8 @@ from risk.risk_metrics import calculate_drawdown_series
 from risk.risk_metrics import calculate_rolling_volatility
 from services.market_data_gateway import PriceHistory, get_price_history
 from ui.research_journal_panel import render_journal, render_save_to_journal
+from ui.owner_access import configured_owner_email, is_owner, render_owner_access
+from services.audit_log import list_audit
 from ui.learn_content import (
     DISCLAIMER,
     GUIDED_EXPERIMENTS,
@@ -1211,9 +1213,58 @@ def render_explainers() -> None:
             st.caption(f"Watch out: {watch_out}")
 
 
+def _access_mode() -> str:
+    """owner | demo | unconfigured.
+
+    Demo restrictions apply ONLY when owner sign-in is configured and
+    the visitor is not the owner. Unconfigured (local/dev) keeps full
+    access so the owner is never locked out of their own journal by
+    missing secrets; deployed with OWNER_EMAIL set, fail-closed.
+    """
+    if not configured_owner_email():
+        return "unconfigured"
+    return "owner" if is_owner() else "demo"
+
+
+def _render_audit_trail() -> None:
+    with st.expander("Audit trail (owner only)"):
+        rows = list_audit(limit=20)
+        if not rows:
+            st.caption("No audit entries yet.")
+            return
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "When (UTC)": r["created_at"],
+                        "Actor": r["actor"],
+                        "Action": r["action"],
+                        "Details": str(r["details"]),
+                    }
+                    for r in rows
+                ]
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+
 def render_backtesting_page() -> None:
     """Render the Streamlit backtesting page."""
+    mode = _access_mode()
+    read_only = mode == "demo"
+    actor = "owner" if mode != "demo" else "demo"
+    render_owner_access()
     st.title("Backtesting Lab")
+    if mode == "demo":
+        st.info(
+            "Demo mode — read-only. Run experiments freely; saving to "
+            "the journal is owner-only."
+        )
+    elif mode == "unconfigured":
+        st.caption(
+            "Owner sign-in not configured — full access (local/dev)."
+        )
     st.caption("Sprint 68 — Backtesting Engine Foundation")
 
     st.markdown(
@@ -1363,7 +1414,11 @@ and `strategies/` modules.
 
     if not run_backtest and "backtest_last_run" not in st.session_state:
         st.info("Set your parameters in the sidebar, then click Run Backtest.")
-        render_journal()
+        render_journal(
+            read_only=read_only, redact_notes=read_only, actor=actor
+        )
+        if not read_only:
+            _render_audit_trail()
         return
 
     benchmark_note = None
@@ -1549,8 +1604,14 @@ and `strategies/` modules.
         result=result,
         data_source=price_history.source,
         data_as_of=price_history.as_of,
+        read_only=read_only,
+        actor=actor,
     )
-    render_journal()
+    render_journal(
+        read_only=read_only, redact_notes=read_only, actor=actor
+    )
+    if not read_only:
+        _render_audit_trail()
     render_risk_dashboard_summary_section(result)
     render_risk_alerts_section(result)
     render_risk_metric_section(result)

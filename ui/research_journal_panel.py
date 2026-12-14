@@ -13,6 +13,7 @@ from services.research_journal import (
     delete_entry,
     extract_journal_metrics,
     list_entries,
+    redact_entries,
     save_entry,
 )
 
@@ -47,8 +48,16 @@ def render_save_to_journal(
     result: dict,
     data_source: str | None,
     data_as_of,
+    read_only: bool = False,
+    actor: str = "owner",
 ) -> None:
     st.subheader("Save to research journal")
+    if read_only:
+        st.info(
+            "Demo mode is read-only: saving to the research journal "
+            "is owner-only. Your results above are yours to explore."
+        )
+        return
     note = st.text_input(
         "Note (what were you testing? what did you learn?)",
         key="journal_note_input",
@@ -64,6 +73,7 @@ def render_save_to_journal(
             note=note,
             data_source=data_source,
             data_as_of=data_as_of,
+            actor=actor,
         )
         if entry_id is None:
             st.info(
@@ -84,9 +94,18 @@ def _entry_label(entry: dict) -> str:
     return f"#{entry['id']} · {stamp} · {entry['ticker']} {entry['period']}{windows}"
 
 
-def render_journal() -> None:
+def render_journal(
+    read_only: bool = False,
+    redact_notes: bool = False,
+    actor: str = "owner",
+) -> None:
     st.subheader("Research journal")
     entries = list_entries(limit=50)
+    if redact_notes:
+        entries = redact_entries(entries)
+        st.caption(
+            "Demo view: saved runs are visible, owner notes are hidden."
+        )
     if not entries:
         st.info(
             "No saved runs yet (or the journal database is unreachable). "
@@ -137,6 +156,8 @@ def render_journal() -> None:
             pd.DataFrame(compare), use_container_width=True, hide_index=True
         )
 
+    if read_only:
+        return
     delete_label = st.selectbox(
         "Delete an entry",
         options=["—"] + list(labels),
@@ -145,7 +166,7 @@ def render_journal() -> None:
     if delete_label != "—" and st.button(
         "Delete selected entry", key="journal_delete_button"
     ):
-        if delete_entry(labels[delete_label]["id"]):
+        if delete_entry(labels[delete_label]["id"], actor=actor):
             st.success("Entry deleted.")
             st.rerun()
         else:
