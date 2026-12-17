@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 
 from ui.ticker_tape import (
+    CANDIDATE_MAX,
     DEFAULT_SYMBOLS,
     MAX_SYMBOLS,
     build_tape_data,
@@ -23,10 +24,93 @@ def test_defaults_always_present_and_deduped():
     assert len(symbols) == len(set(symbols))
 
 
-def test_symbol_cap_20():
+def test_candidate_pool_cap_and_display_cap():
     symbols = select_symbols([f"T{i}" for i in range(50)])
-    assert len(symbols) == MAX_SYMBOLS == 20
+    assert len(symbols) == CANDIDATE_MAX == 30
+    assert MAX_SYMBOLS == 10
     assert symbols[:4] == list(DEFAULT_SYMBOLS)
+
+
+def test_priority_defaults_then_portfolio_then_watchlist():
+    symbols = select_symbols(
+        watchlist=["W1", "NVDA", "W2"],
+        portfolio=["nvda", "MSFT", "AAPL"],
+    )
+    assert symbols == ["SPCX", "AMZN", "AAPL", "ANT",
+                       "NVDA", "MSFT", "W1", "W2"]
+
+
+def test_display_caps_at_10():
+    candidates = [f"T{i}" for i in range(30)]
+    cells, _ = build_tape_data(
+        candidates, state="open", mode="owner",
+        fetcher=lambda t: {x: _quote(10.0, 1.0) for x in t},
+        last_close_reader=lambda s: {},
+    )
+    assert [c["symbol"] for c in cells] == candidates[:10]
+
+
+def test_dead_symbols_hidden_and_backfilled():
+    # APPL/AWL/AXB/BOSH-style dead names: no quote, no cached close.
+    candidates = (["SPCX", "APPL", "AMZN", "AWL", "AAPL", "AXB",
+                   "ANT", "BOSH"] + [f"W{i}" for i in range(10)])
+    live = {"SPCX", "AMZN", "AAPL", "ANT"} | {f"W{i}" for i in range(10)}
+    cells, _ = build_tape_data(
+        candidates, state="after", mode="owner",
+        fetcher=lambda t: {x: _quote(10.0, 1.0) for x in t if x in live},
+        last_close_reader=lambda s: {x: (None, None) for x in s},
+    )
+    shown = [c["symbol"] for c in cells]
+    assert len(cells) == 10
+    assert not ({"APPL", "AWL", "AXB", "BOSH"} & set(shown))
+    assert all(c["price"] != "—" for c in cells)
+    assert shown[:4] == ["SPCX", "AMZN", "AAPL", "ANT"]
+
+
+def test_unusable_quote_price_falls_back_to_last_close():
+    cells, _ = build_tape_data(
+        ["SPCX", "DEAD"], state="open", mode="owner",
+        fetcher=lambda t: {"SPCX": _quote(0, 0.0), "DEAD": _quote(None, None)},
+        last_close_reader=lambda s: {"SPCX": (152.0, 3.0),
+                                     "DEAD": (None, None)},
+    )
+    assert [c["symbol"] for c in cells] == ["SPCX"]
+    assert cells[0]["price"] == "$152.00"
+
+
+def test_tranche_fetching_limits_provider_calls():
+    calls = []
+
+    def fetcher(tickers):
+        calls.append(list(tickers))
+        return {t: _quote(10.0, 1.0) for t in tickers}
+
+    candidates = [f"T{i}" for i in range(30)]
+    cells, _ = build_tape_data(
+        candidates, state="open", mode="owner", fetcher=fetcher,
+        last_close_reader=lambda s: {},
+    )
+    assert len(cells) == 10
+    # First tranche only (12) — pool tail never fetched.
+    assert calls == [candidates[:12]]
+
+
+def test_closed_dead_hidden_zero_calls_backfill():
+    calls = []
+
+    def fetcher(tickers):
+        calls.append(tickers)
+        return {}
+
+    candidates = ["APPL"] + [f"T{i}" for i in range(15)]
+    cells, caption = build_tape_data(
+        candidates, state="closed", mode="owner", fetcher=fetcher,
+        last_close_reader=lambda s: {
+            x: ((10.0, 1.0) if x != "APPL" else (None, None)) for x in s},
+    )
+    assert calls == []
+    assert "market closed" in caption
+    assert [c["symbol"] for c in cells] == [f"T{i}" for i in range(10)]
 
 
 def test_closed_market_zero_provider_calls_last_close():

@@ -12,6 +12,14 @@ Market closed: tape pauses on last closes from the bars cache with a
 "market closed" label and makes zero provider calls. Pre/after
 sessions fetch quotes and are labeled as such. Quote failures degrade
 per-symbol to last close; the tape never breaks the page.
+
+Trim (owner photo Dec 17: 20-cell board, dead names showing dashes):
+display caps at MAX_SYMBOLS=10. Priority is defaults
+(SPCX/AMZN/AAPL/ANT), then portfolio holdings, then watchlist.
+Candidates are fetched in tranches from a wider pool; symbols with
+neither a usable quote nor a cached last close are hidden (no dash
+cells) and later candidates backfill the grid. Tranche fetching keeps
+provider calls near the display count instead of the pool size.
 """
 from __future__ import annotations
 
@@ -24,7 +32,10 @@ from core.market_clock import market_state
 from ui.live_quotes import fetch_quotes, quotes_allowed
 
 DEFAULT_SYMBOLS = ("SPCX", "AMZN", "AAPL", "ANT")
-MAX_SYMBOLS = 20
+MAX_SYMBOLS = 10          # display cap: cells actually rendered
+CANDIDATE_MAX = 30        # wider priority pool dead names backfill from
+FIRST_TRANCHE = 12        # display cap + slack for a couple of dead names
+NEXT_TRANCHE = 6
 TAPE_COLUMNS = 5
 
 STATE_LABELS = {
@@ -35,14 +46,21 @@ STATE_LABELS = {
 }
 
 
-def select_symbols(watchlist: Any = None) -> list[str]:
-    """Defaults first (always present), then watchlist, deduped, capped."""
+def select_symbols(watchlist: Any = None,
+                   portfolio: Any = None) -> list[str]:
+    """Candidate pool in priority order, deduped, capped at CANDIDATE_MAX.
+
+    Defaults first, then portfolio holdings, then watchlist. This is
+    the pool build_tape_data trims to MAX_SYMBOLS displayable cells.
+    """
     symbols: list[str] = []
-    for raw in list(DEFAULT_SYMBOLS) + list(watchlist or []):
+    ordered = (list(DEFAULT_SYMBOLS) + list(portfolio or [])
+               + list(watchlist or []))
+    for raw in ordered:
         symbol = str(raw or "").strip().upper()
         if symbol and symbol not in symbols:
             symbols.append(symbol)
-        if len(symbols) >= MAX_SYMBOLS:
+        if len(symbols) >= CANDIDATE_MAX:
             break
     return symbols
 
@@ -104,6 +122,24 @@ def _default_last_closes(symbols: list[str]) -> dict[str, tuple]:
     return result
 
 
+def _displayable(price: Any) -> bool:
+    try:
+        value = float(price)
+    except (TypeError, ValueError):
+        return False
+    return isfinite(value) and value > 0
+
+
+def _tranches(symbols: list[str]):
+    """Yield candidate tranches: FIRST_TRANCHE, then NEXT_TRANCHE each."""
+    index = 0
+    size = FIRST_TRANCHE
+    while index < len(symbols):
+        yield symbols[index:index + size]
+        index += size
+        size = NEXT_TRANCHE
+
+
 def build_tape_data(
     symbols: list[str],
     *,
@@ -112,34 +148,44 @@ def build_tape_data(
     fetcher: Callable[[list[str]], dict[str, Any]] | None = None,
     last_close_reader: Callable[[list[str]], dict[str, tuple]] | None = None,
 ) -> tuple[list[dict[str, str]], str]:
-    """(cells, caption). Closed market: zero provider calls.
+    """(cells, caption): at most MAX_SYMBOLS displayable cells.
 
-    Open/pre/after: one batched fetch_quotes call (TTL cache inside
-    quote_service); symbols without a quote fall back to last close.
+    Symbols are candidates in priority order. A symbol is displayable
+    with a usable quote price or a cached last close; dead symbols
+    (neither) are hidden and later candidates backfill. Fetching is
+    tranched so provider calls stay near the display count. Closed
+    market: zero provider calls, last closes only.
     """
     state = state or market_state()
     caption = f"Ticker tape · {STATE_LABELS.get(state, state)}"
     reader = last_close_reader or _default_last_closes
+    cells: list[dict[str, str]] = []
 
-    if state == "closed":
-        closes = reader(symbols)
-        return [
-            format_cell(s, *closes.get(s, (None, None))) for s in symbols
-        ], caption
-
-    quotes = fetch_quotes(symbols, mode=mode, fetcher=fetcher)
-    missing = [s for s in symbols if quotes.get(s) is None]
-    closes = reader(missing) if missing else {}
-    cells = []
-    for symbol in symbols:
-        quote = quotes.get(symbol)
-        if quote is not None:
-            cells.append(format_cell(
-                symbol, getattr(quote, "price", None),
-                getattr(quote, "change_pct", None),
-            ))
+    for tranche in _tranches(list(symbols or [])):
+        if len(cells) >= MAX_SYMBOLS:
+            break
+        if state == "closed":
+            quotes: dict[str, Any] = {}
         else:
-            cells.append(format_cell(symbol, *closes.get(symbol, (None, None))))
+            quotes = fetch_quotes(tranche, mode=mode, fetcher=fetcher)
+        need_close = [
+            s for s in tranche
+            if not _displayable(getattr(quotes.get(s), "price", None))
+        ]
+        closes = reader(need_close) if need_close else {}
+        for symbol in tranche:
+            if len(cells) >= MAX_SYMBOLS:
+                break
+            quote = quotes.get(symbol)
+            if quote is not None and _displayable(getattr(quote, "price", None)):
+                cells.append(format_cell(
+                    symbol, quote.price, getattr(quote, "change_pct", None),
+                ))
+                continue
+            price, pct = closes.get(symbol, (None, None))
+            if _displayable(price):
+                cells.append(format_cell(symbol, price, pct))
+            # else: dead symbol — hidden, no dash cell
     return cells, caption
 
 
@@ -148,6 +194,15 @@ def _watchlist_symbols() -> list[str]:
         from database import get_watchlist
 
         return [str(item.ticker) for item in get_watchlist() or []]
+    except Exception:
+        return []
+
+
+def _portfolio_symbols() -> list[str]:
+    try:
+        from database import get_portfolio_positions
+
+        return [str(item.ticker) for item in get_portfolio_positions() or []]
     except Exception:
         return []
 
@@ -172,5 +227,6 @@ def render_ticker_tape(mode: str | None = None) -> bool:
     """Render the tape for a verified owner; no-op otherwise."""
     if not quotes_allowed(mode):
         return False
-    _tape_fragment(tuple(select_symbols(_watchlist_symbols())))
+    _tape_fragment(tuple(select_symbols(
+        _watchlist_symbols(), portfolio=_portfolio_symbols())))
     return True
