@@ -19,6 +19,7 @@ from services.market_data_gateway import PriceHistory, get_price_history
 from ui.research_journal_panel import render_journal, render_save_to_journal
 from ui.owner_access import configured_owner_email, is_owner, render_owner_access
 from services.audit_log import list_audit
+from ui.glossary_panel import learn_link_markdown
 from ui.learn_content import (
     DISCLAIMER,
     GUIDED_EXPERIMENTS,
@@ -1204,6 +1205,17 @@ def _apply_guided_experiment() -> None:
     )
 
 
+# Metric explainer key -> glossary slug for the contextual learn link.
+EXPLAINER_GLOSSARY_SLUGS = {
+    "max_drawdown": "drawdown",
+    "sharpe": "sharpe-ratio",
+    "sortino": "sortino-ratio",
+    "volatility": "volatility",
+    "transaction_costs": "slippage",
+    "benchmark": "index",
+}
+
+
 def render_explainers() -> None:
     """Plain-English explanations for the metrics on this page."""
     with st.expander("Explain these numbers"):
@@ -1211,6 +1223,11 @@ def render_explainers() -> None:
             title, plain_english, watch_out = METRIC_EXPLAINERS[key]
             st.markdown(f"**{title}** — {plain_english}")
             st.caption(f"Watch out: {watch_out}")
+            link = learn_link_markdown(
+                EXPLAINER_GLOSSARY_SLUGS.get(key, ""), label="? Learn more"
+            )
+            if link:
+                st.caption(link)
 
 
 def _access_mode() -> str:

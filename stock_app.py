@@ -48,6 +48,7 @@ from ui_components import render_risk_dashboard
 from app_metadata import BUILD_LABEL
 from ui.portfolio_workspace import render_portfolio_workspace
 from ui.ticker_tape import render_ticker_tape
+from ui.glossary_panel import render_glossary_workspace
 from ui.owner_access import (
     can_trigger_provider_refresh,
     is_owner,
@@ -70,7 +71,7 @@ render_owner_access()
 if owner_access:
     st.sidebar.info("Database: " + get_database_status())
 workspace = st.sidebar.radio(
-    "Workspace", ["Research", "Portfolio", "Diagnostics"], key="workspace"
+    "Workspace", ["Research", "Portfolio", "Learn", "Diagnostics"], key="workspace"
 )
 st.sidebar.caption(BUILD_LABEL)
 render_release_notes_panel()
@@ -78,6 +79,11 @@ render_release_notes_panel()
 if workspace == "Portfolio":
     require_owner()
     render_portfolio_workspace()
+    st.stop()
+
+if workspace == "Learn":
+    # Education only: no provider calls, no owner data — demo-safe.
+    render_glossary_workspace()
     st.stop()
 
 if workspace == "Diagnostics":

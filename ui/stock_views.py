@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 from indicators import get_macd_signal, get_rsi_signal, get_volatility_signal
-from indicators import get_macd_signal, get_rsi_signal, get_volatility_signal
+from ui.glossary_panel import render_learn_links
 
 
 def get_rsi_signal(rsi_value):
@@ -279,6 +279,8 @@ def render_technical_indicators(history, volatility):
         f"{volatility:.2f}%",
         volatility_signal
     )
+
+    render_learn_links(["rsi", "macd", "volatility", "moving-average"])
 
     tech_col4, tech_col5, tech_col6 = st.columns(3)
 
