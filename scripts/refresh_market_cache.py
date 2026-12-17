@@ -203,7 +203,35 @@ def _delete_cached_tickers(symbols: list[str]) -> int:
     return deleted
 
 
-def main(argv: list[str] | None = None) -> int:
+def run_auto_filler(fill_fn=None) -> dict:
+    """Fill pending strategy bridge orders from the refreshed cache.
+
+    Best-effort: any failure is reported in the returned dict and
+    logged, never raised — a fill problem must not fail the cache
+    refresh or change its exit code.
+    """
+    if fill_fn is None:
+        from services.strategy_paper_bridge import (
+            process_all_pending_bridge_orders,
+        )
+        fill_fn = process_all_pending_bridge_orders
+    try:
+        summary = fill_fn()
+    except Exception as error:  # fill step is best-effort
+        print(f"Auto-filler: FAILED ({error}); refresh result unchanged.")
+        return {"filled": 0, "rejected": 0, "still_pending": None,
+                "error": str(error)}
+    print(f"Auto-filler: {summary.get('filled', 0)} filled, "
+          f"{summary.get('rejected', 0)} rejected, "
+          f"{summary.get('still_pending')} still pending.")
+    for result in summary.get("results", []):
+        print(f"  Order #{result.get('order_id')} {result.get('ticker')} "
+              f"{result.get('side')} @ {result.get('fill_price')}: "
+              f"{result.get('message', '')}")
+    return summary
+
+
+def main(argv: list[str] | None = None, *, auto_fill_fn=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--budget", type=int, default=DEFAULT_BUDGET,
                         help="Max provider requests this run (default %(default)s).")
@@ -257,6 +285,7 @@ def main(argv: list[str] | None = None) -> int:
               f"{', '.join(planned) or 'none'}")
         if prune_candidates:
             print("DRY RUN: would delete the prune candidates above.")
+        print("DRY RUN: would check pending strategy orders for fills.")
         print("DRY RUN: no provider calls, no writes made.")
         return 0
 
@@ -287,6 +316,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Remaining for next run ({len(result['remaining'])}): "
               f"{', '.join(result['remaining'])}")
     print(f"Requests made: {result['requests_made']}/{args.budget}")
+
+    # New bars may unlock pending strategy orders; fill them now so
+    # no manual click is needed. Best-effort: never changes exit code.
+    run_auto_filler(auto_fill_fn)
 
     # Partial progress and quota stops are success; total failure is not.
     if queue and not result["refreshed"] and result["errors"] \

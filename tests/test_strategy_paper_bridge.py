@@ -252,3 +252,27 @@ def test_display_rejection_reason_keeps_real_rejections():
     )
     clean = SimpleNamespace(rejection_reason=None, strategy_metadata="{}")
     assert display_rejection_reason(clean) is None
+
+
+def test_process_all_pending_fills_once_idempotent(session_factory):
+    from services.strategy_paper_bridge import process_all_pending_bridge_orders
+    plan = plan_bridge_order(_state(True), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=0)
+    assert create_pending_bridge_order(
+        1, "SPY", plan, strategy_id="buy_and_hold",
+        session_factory=session_factory)["success"]
+    calls = []
+    def fake_executor(**kwargs):
+        calls.append(kwargs)
+        return {"success": True, "message": "filled"}
+    tomorrow = datetime.now(timezone.utc).date() + timedelta(days=1)
+    loader = lambda t: _frame([200.0], start=str(tomorrow))
+    first = process_all_pending_bridge_orders(
+        executor=fake_executor, session_factory=session_factory,
+        history_loader=loader)
+    assert first["filled"] == 1 and first["still_pending"] == 0
+    second = process_all_pending_bridge_orders(
+        executor=fake_executor, session_factory=session_factory,
+        history_loader=loader)
+    assert second["filled"] == 0 and second["still_pending"] == 0
+    assert len(calls) == 1  # never double-fills

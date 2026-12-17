@@ -421,3 +421,62 @@ def process_pending_bridge_orders(
         return results
     finally:
         session.close()
+
+
+def process_all_pending_bridge_orders(
+    *,
+    executor: Callable | None = None,
+    session_factory: Callable | None = None,
+    history_loader: Callable | None = None,
+) -> dict[str, Any]:
+    """Fill every pending bridge order whose next bar is now cached.
+
+    Headless entry point for the nightly refresh: scans all accounts,
+    loads each pending ticker's cache-only history once, and delegates
+    to process_pending_bridge_orders per account. Idempotent — filled
+    orders leave PENDING status, so re-running never double-fills.
+    Returns {filled, rejected, still_pending, results}.
+    """
+    from database import PaperOrder, get_database_session
+
+    loader = history_loader or (lambda t: load_cached_price_history(t).data)
+    session = (session_factory or get_database_session)()
+    try:
+        pending = (
+            session.query(PaperOrder.account_id, PaperOrder.ticker)
+            .filter(
+                PaperOrder.order_type == BRIDGE_ORDER_TYPE,
+                PaperOrder.status == PENDING_STATUS,
+            )
+            .all()
+        )
+    finally:
+        session.close()
+
+    tickers = sorted({str(t).upper() for _, t in pending})
+    frames = {ticker: loader(ticker) for ticker in tickers}
+    results: list[dict[str, Any]] = []
+    for account_id in sorted({int(a) for a, _ in pending}):
+        results.extend(process_pending_bridge_orders(
+            account_id, frames, executor=executor,
+            session_factory=session_factory,
+        ))
+
+    session = (session_factory or get_database_session)()
+    try:
+        still_pending = (
+            session.query(PaperOrder)
+            .filter(
+                PaperOrder.order_type == BRIDGE_ORDER_TYPE,
+                PaperOrder.status == PENDING_STATUS,
+            )
+            .count()
+        )
+    finally:
+        session.close()
+    return {
+        "filled": sum(1 for r in results if r.get("success")),
+        "rejected": sum(1 for r in results if not r.get("success")),
+        "still_pending": still_pending,
+        "results": results,
+    }

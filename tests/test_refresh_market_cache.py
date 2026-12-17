@@ -199,3 +199,45 @@ def test_env_fallback_for_api_key(monkeypatch):
     monkeypatch.setenv("ALPHA_VANTAGE_API_KEY", "env-probe-key")
     # No st.secrets in the test runtime, so the env fallback must win.
     assert service.get_alpha_vantage_key() == "env-probe-key"
+
+
+def _stub_provider(monkeypatch):
+    import services.market_data_service as service
+    monkeypatch.setattr(
+        service, "fetch_alpha_vantage_daily_data",
+        lambda symbol: (pd.DataFrame(
+            {"Date": [TODAY], "Open": [1.0], "High": [1.0], "Low": [1.0],
+             "Close": [1.0], "Volume": [10]}), None),
+    )
+
+
+def test_auto_filler_runs_after_refresh(temp_db, monkeypatch, capsys):
+    _stub_provider(monkeypatch)
+    calls = []
+    def fake_fill():
+        calls.append(True)
+        return {"filled": 1, "rejected": 0, "still_pending": 2,
+                "results": [{"order_id": 106, "ticker": "ANT",
+                             "side": "SELL", "fill_price": 130.0,
+                             "message": "filled"}]}
+    assert main(["--budget", "5"], auto_fill_fn=fake_fill) == 0
+    assert calls == [True]
+    out = capsys.readouterr().out
+    assert "Auto-filler: 1 filled, 0 rejected, 2 still pending." in out
+    assert "Order #106 ANT SELL" in out
+
+
+def test_auto_filler_not_run_on_dry_run(temp_db, capsys):
+    calls = []
+    assert main(["--dry-run"],
+                auto_fill_fn=lambda: calls.append(True)) == 0
+    assert calls == []
+    assert "would check pending strategy orders" in capsys.readouterr().out
+
+
+def test_auto_filler_failure_does_not_fail_refresh(temp_db, monkeypatch, capsys):
+    _stub_provider(monkeypatch)
+    def boom():
+        raise RuntimeError("fill exploded")
+    assert main(["--budget", "5"], auto_fill_fn=boom) == 0
+    assert "Auto-filler: FAILED (fill exploded)" in capsys.readouterr().out
