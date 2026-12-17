@@ -176,11 +176,21 @@ def render_positions(position_dataframe):
         st.info("No open paper positions.")
         return
 
-    display_dataframe = position_dataframe.copy()
+    from ui.live_quotes import add_live_quote_columns, quotes_allowed
+
+    display_dataframe = add_live_quote_columns(
+        position_dataframe, date_column=None
+    )
+    if quotes_allowed():
+        st.caption(
+            "Live Price / Day Change % are intraday quotes (display only, "
+            "may be delayed); market value still uses the dated close."
+        )
 
     currency_columns = [
         "Average Cost",
         "Current Price",
+        "Live Price",
         "Cost Basis",
         "Market Value",
         "Unrealized P/L",
@@ -188,9 +198,16 @@ def render_positions(position_dataframe):
     ]
 
     for column in currency_columns:
-        display_dataframe[column] = display_dataframe[column].map(
-            format_currency
-        )
+        if column in display_dataframe.columns:
+            display_dataframe[column] = display_dataframe[column].map(
+                lambda value: format_currency(value)
+                if pd.notna(value) else "N/A"
+            )
+
+    if "Day Change %" in display_dataframe.columns:
+        display_dataframe["Day Change %"] = display_dataframe[
+            "Day Change %"
+        ].map(lambda value: f"{float(value):+.2f}%" if pd.notna(value) else "N/A")
 
     display_dataframe["Unrealized P/L %"] = (
         display_dataframe["Unrealized P/L %"]

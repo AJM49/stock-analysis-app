@@ -38,12 +38,14 @@ def format_portfolio_dataframe(portfolio_df: pd.DataFrame) -> pd.DataFrame:
         "Buy Price",
         "Cost Basis",
         "Current Price",
+        "Live Price",
         "Current Value",
         "Gain/Loss",
     ]
 
     percent_columns = [
         "Gain/Loss %",
+        "Day Change %",
         "Allocation %",
         "Volatility %",
     ]

@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 
 
-def render_price_chart(history, ticker):
+def render_price_chart(history, ticker, quote=None):
     st.subheader("Price History")
 
     if history is None or history.empty:
@@ -34,9 +34,20 @@ def render_price_chart(history, ticker):
         st.info("No usable price history available.")
         return
 
-    chart_data = chart_data.set_index("Date")
+    from ui.live_quotes import PROVISIONAL_LABEL, chart_frame
 
-    st.line_chart(chart_data["Close"])
+    frame, bar = chart_frame(chart_data, quote)
+    if bar is None:
+        st.line_chart(frame["Close"])
+        return
+    st.line_chart(frame[["Close", PROVISIONAL_LABEL]],
+                  color=["#38bdf8", "#f59e0b"])
+    st.caption(
+        f"Orange segment: {PROVISIONAL_LABEL} from the intraday quote "
+        f"(open ${bar['Open']:,.2f} · high ${bar['High']:,.2f} · "
+        f"low ${bar['Low']:,.2f} · last ${bar['Close']:,.2f}). "
+        "Display only — not a completed daily bar."
+    )
 
 
 def render_comparison_chart(

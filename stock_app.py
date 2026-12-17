@@ -227,12 +227,28 @@ try:
     history, volatility = add_technical_indicators(history)
     _, price_change_pct = calculate_price_change(history)
 
+    from ui.live_quotes import fetch_quotes, quotes_allowed
+
+    quote = fetch_quotes([ticker]).get(ticker)
+    if quotes_allowed() and st.button(
+        "Refresh live quote",
+        help="Re-checks the intraday quote (30s cache). Display only; "
+             "daily bars and backtests are untouched.",
+        key="refresh_live_quote",
+    ):
+        from services.quote_service import clear_quote_cache
+
+        clear_quote_cache()
+        st.rerun()
+
     render_stock_header(
         info,
         ticker,
         current_price,
         price_change_pct,
         history,
+        quote=quote,
+        close_date=close_date,
     )
 
     if price_status == "Historical close":
@@ -286,7 +302,7 @@ try:
                     comparison_ticker
                 )
 
-    render_price_chart(history, ticker)
+    render_price_chart(history, ticker, quote=quote)
 
     render_risk_dashboard(history, ticker)
 

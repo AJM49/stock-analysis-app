@@ -453,7 +453,15 @@ def render_portfolio_table(portfolio_df):
         sorted_portfolio_df = portfolio_df.sort_values(
             by=sort_option, ascending=sort_direction == "Ascending"
         )
-    display_df = format_portfolio_dataframe(sorted_portfolio_df).fillna("N/A")
+    from ui.live_quotes import add_live_quote_columns, quotes_allowed
+
+    enriched_df = add_live_quote_columns(sorted_portfolio_df)
+    if quotes_allowed():
+        st.caption(
+            "Live Price / Day Change % are intraday quotes (display only, "
+            "may be delayed); values and gain/loss still use the dated close."
+        )
+    display_df = format_portfolio_dataframe(enriched_df).fillna("N/A")
     st.dataframe(make_arrow_safe(display_df), use_container_width=True)
 
     portfolio_csv = portfolio_df.to_csv(index=False).encode("utf-8")

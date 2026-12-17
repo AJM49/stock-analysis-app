@@ -65,6 +65,8 @@ def render_stock_header(
     latest_close,
     price_change_pct,
     history=None,
+    quote=None,
+    close_date=None,
 ):
     company_name = info.get("longName") or ticker
     st.subheader(company_name)
@@ -120,15 +122,28 @@ def render_stock_header(
 
     col1, col2, col3 = st.columns(3)
 
-    col1.metric(
-        "Latest Daily Close",
-        f"${latest_close:.2f}",
-        f"{price_change_pct:.2f}%",
-        help=(
-            "The latest available daily closing price. "
-            "This is not a real-time market quote."
-        ),
-    )
+    from ui.live_quotes import quote_display
+
+    price_text, delta_text, label = quote_display(quote, close_date)
+    if quote is not None and price_text != "N/A":
+        col1.metric(
+            "Current Price",
+            price_text,
+            delta_text,
+            help="Intraday quote (display only). " + label,
+        )
+        col1.caption(label + " · may be delayed")
+    else:
+        col1.metric(
+            "Latest Daily Close",
+            f"${latest_close:.2f}",
+            f"{price_change_pct:.2f}%",
+            help=(
+                "The latest available daily closing price. "
+                "This is not a real-time market quote."
+            ),
+        )
+        col1.caption(label)
 
     col2.metric(
         high_label,
