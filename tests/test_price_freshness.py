@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -38,7 +38,10 @@ def test_invalid_prices_are_not_displayed(price):
 
 def test_missing_portfolio_prices_are_not_zero_or_a_loss(monkeypatch):
     rows = [SimpleNamespace(ticker=ticker, shares=2, buy_price=10) for ticker in ("AAPL", "MSFT")]
-    quotes = {"AAPL": (20, date(2026, 12, 10))}
+    # Relative to today: a fixed quote date ages into "Historical close" and
+    # this test starts failing on the calendar, not on a code change.
+    quote_date = datetime.now(UTC).date() - timedelta(days=1)
+    quotes = {"AAPL": (20, quote_date)}
     monkeypatch.setattr(portfolio, "get_latest_cached_closes", lambda *_, **__: quotes)
     result = portfolio.build_portfolio_dataframe(rows)
     assert portfolio.missing_portfolio_prices(result).tolist() == [False, True]
@@ -47,7 +50,7 @@ def test_missing_portfolio_prices_are_not_zero_or_a_loss(monkeypatch):
     assert result["Allocation %"].isna().all()
     display = format_portfolio_dataframe(result)
     assert display.at[1, "Current Price"] == "N/A"
-    assert display.at[0, "Price Date"] == "2026-12-10"
+    assert display.at[0, "Price Date"] == quote_date.isoformat()
 
 
 def test_dashboard_keeps_cache_on_quota_and_flags_historical_valuation(monkeypatch):
