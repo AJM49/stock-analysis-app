@@ -47,6 +47,7 @@ from ui_components import render_price_chart
 from ui_components import render_risk_dashboard
 from app_metadata import BUILD_LABEL
 from ui.portfolio_workspace import render_portfolio_workspace
+from ui.ticker_tape import render_ticker_tape
 from ui.owner_access import (
     can_trigger_provider_refresh,
     is_owner,
@@ -85,6 +86,8 @@ if workspace == "Diagnostics":
     render_market_cache_panel()
     render_app_diagnostics_page(cache_only_mode=True)
     st.stop()
+
+render_ticker_tape()
 
 st.sidebar.header("Dashboard Controls")
 
