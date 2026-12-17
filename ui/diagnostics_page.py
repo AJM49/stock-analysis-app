@@ -881,6 +881,7 @@ def render_production_health_panel():
     st.write("Sprint:", health.sprint_label)
     st.write("Database configured:", "Yes" if health.database_configured else "No")
     st.write("Alpha Vantage configured:", "Yes" if health.alpha_vantage_configured else "No")
+    st.write("Finnhub configured:", "Yes" if health.finnhub_configured else "No")
     st.write("Database connection:", "Healthy" if health.database_connected else "Unavailable")
     st.write("Last successful cached fetch:", health.latest_market_data_fetch)
 
@@ -894,12 +895,40 @@ def render_production_health_panel():
 
     with badge_col2:
         render_health_badge("Alpha Vantage configured", health.alpha_vantage_configured)
+        render_health_badge("Finnhub configured", health.finnhub_configured)
         render_health_badge(
             "Provider quota",
             not health.provider_quota_locked,
             "Open",
             "Locked",
         )
+
+    st.markdown("#### Live Quote Check")
+    st.caption(
+        "One click = one quote lookup (Finnhub, Yahoo fallback). "
+        "Proves the FINNHUB_API_KEY secret works; quotes are display-only "
+        "and never written to the market-data cache."
+    )
+    if st.button("Check NVDA live quote", key="diagnostics_quote_check"):
+        from core.price_freshness import describe_quote
+        from services.quote_service import get_quote
+
+        quote = get_quote("NVDA")
+        if quote is None:
+            st.warning(
+                "No quote returned. Check FINNHUB_API_KEY in Streamlit "
+                "secrets (Settings -> Secrets), then reboot the app."
+            )
+        else:
+            change = (
+                f" ({quote.change_pct:+.2f}%)"
+                if quote.change_pct is not None
+                else ""
+            )
+            st.success(
+                f"NVDA ${quote.price:,.2f}{change} — {describe_quote(quote)} "
+                f"· market {quote.market_state} · {quote.delay_label}"
+            )
 
     if health.errors:
         with st.expander("Production health check details"):

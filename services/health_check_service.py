@@ -25,6 +25,7 @@ class HealthCheckResult:
     latest_market_data_fetch: str
     provider_quota_locked: bool
     errors: list[str]
+    finnhub_configured: bool = False
 
     @property
     def is_healthy(self) -> bool:
@@ -88,6 +89,7 @@ def run_production_health_check() -> HealthCheckResult:
 
     database_configured = _secret_or_env_exists("DATABASE_URL")
     alpha_vantage_configured = _secret_or_env_exists("ALPHA_VANTAGE_API_KEY")
+    finnhub_configured = _secret_or_env_exists("FINNHUB_API_KEY")
 
     database_connected, database_error = _check_database_connection()
     if database_error:
@@ -113,6 +115,7 @@ def run_production_health_check() -> HealthCheckResult:
         sprint_label=SPRINT_LABEL,
         database_configured=database_configured,
         alpha_vantage_configured=alpha_vantage_configured,
+        finnhub_configured=finnhub_configured,
         database_connected=database_connected,
         market_cache_rows=cache_rows,
         latest_market_data_fetch=latest_fetch,

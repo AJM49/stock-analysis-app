@@ -29,6 +29,8 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from core.market_clock import et_today
+
 STANDARD_COLUMNS = ["Date", "Open", "High", "Low", "Close", "Volume"]
 
 PERIOD_DAYS = {"6mo": 183, "1y": 366, "2y": 731, "5y": 1827}
@@ -140,7 +142,9 @@ class MarketDataGateway:
         self.cache_reader = cache_reader or _default_cache_reader
         self.cache_writer = cache_writer or _default_cache_writer
         self.live_fetcher = live_fetcher or _default_live_fetcher
-        self._today = today or date.today
+        # ET-pinned: server runs UTC, date.today() can run a day
+        # ahead of the trading calendar near midnight ET.
+        self._today = today or et_today
 
     def get_price_history(self, ticker: str, period: str) -> PriceHistory:
         clean = str(ticker).strip().upper()
