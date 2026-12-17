@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker
 
-from db.models import Base, CompanyProfileCache, LOCAL_DATABASE_URL, MarketDataCache, PaperAccount, PaperOrder, PaperPosition, PaperTrade, PortfolioPosition, PortfolioScenario, PortfolioSnapshot, SecCashFlowCache, SessionLocal, WatchlistStock, engine, ensure_company_profile_valuation_columns, utc_now
+from db.models import Base, CompanyProfileCache, LOCAL_DATABASE_URL, MarketDataCache, PaperAccount, PaperOrder, PaperPosition, PaperTrade, PortfolioPosition, PortfolioScenario, PortfolioSnapshot, SecCashFlowCache, SessionLocal, WatchlistStock, engine, ensure_company_profile_valuation_columns, ensure_paper_order_strategy_metadata_column, utc_now
 
 def read_sec_cash_flow_snapshot(ticker: str) -> str | None:
     with get_database_session() as session:
@@ -55,6 +55,7 @@ def replace_sec_cash_flow_snapshot_if_unchanged(
 def init_database():
     Base.metadata.create_all(bind=engine)
     ensure_company_profile_valuation_columns()
+    ensure_paper_order_strategy_metadata_column()
 
 
 def get_database_session():

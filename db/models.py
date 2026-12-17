@@ -295,6 +295,13 @@ class PaperOrder(Base):
         Text,
         nullable=True,
     )
+    # Strategy bridge metadata as JSON text (strategy_id, params,
+    # cost/slippage bps, reason). Nullable/additive; legacy pending
+    # bridge orders carried this JSON in rejection_reason instead.
+    strategy_metadata = Column(
+        Text,
+        nullable=True,
+    )
     submitted_at = Column(
         DateTime,
         default=utc_now,
@@ -702,6 +709,39 @@ def ensure_company_profile_valuation_columns() -> None:
                         "ALTER TABLE company_profile_cache "
                         f"ADD COLUMN {column} FLOAT"
                     )
+
+
+
+def ensure_paper_order_strategy_metadata_column() -> None:
+    """Add nullable strategy_metadata to an existing paper_orders table.
+
+    Additive only: existing rows get NULL, nothing is rewritten, so
+    this is safe on the Neon production database. Idempotent.
+    """
+    dialect = engine.dialect.name
+    if dialect not in {"sqlite", "postgresql"}:
+        raise RuntimeError(f"Unsupported database dialect: {dialect}")
+
+    with engine.begin() as connection:
+        inspector = inspect(connection)
+        if not inspector.has_table("paper_orders"):
+            return
+
+        if dialect == "postgresql":
+            connection.exec_driver_sql(
+                "ALTER TABLE paper_orders "
+                "ADD COLUMN IF NOT EXISTS strategy_metadata TEXT"
+            )
+        else:
+            existing = {
+                column["name"]
+                for column in inspector.get_columns("paper_orders")
+            }
+            if "strategy_metadata" not in existing:
+                connection.exec_driver_sql(
+                    "ALTER TABLE paper_orders "
+                    "ADD COLUMN strategy_metadata TEXT"
+                )
 
 
 class SecCashFlowCache(Base):

@@ -35,6 +35,43 @@ DEFAULT_COST_BPS = 5.0
 DEFAULT_SLIPPAGE_BPS = 5.0
 
 
+
+def parse_strategy_metadata(order: Any) -> dict[str, Any]:
+    """Strategy metadata for a bridge order, new column first.
+
+    Legacy pending orders (queued before the strategy_metadata column
+    existed, e.g. order #106) carry the JSON in rejection_reason;
+    fall back to that so they still fill with their original
+    cost/slippage settings.
+    """
+    for raw in (getattr(order, "strategy_metadata", None),
+                getattr(order, "rejection_reason", None)):
+        if not raw:
+            continue
+        try:
+            meta = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(meta, dict) and "strategy_id" in meta:
+            return meta
+    return {}
+
+
+def display_rejection_reason(order: Any) -> str | None:
+    """Rejection reason safe to show in order history (never raw JSON)."""
+    reason = getattr(order, "rejection_reason", None)
+    if not reason:
+        return None
+    try:
+        parsed = json.loads(reason)
+    except (TypeError, ValueError):
+        return reason
+    if isinstance(parsed, dict) and "strategy_id" in parsed:
+        # Legacy bridge metadata, not a rejection.
+        return None
+    return reason
+
+
 @dataclass
 class SignalState:
     latest_signal: int          # signal on the most recent bar
@@ -253,8 +290,8 @@ def create_pending_bridge_order(
 
     HOLD plans create nothing. A duplicate pending bridge order for
     the same account+ticker returns the existing one instead.
-    Strategy metadata rides in rejection_reason as JSON (no schema
-    change; the column is otherwise unused while PENDING).
+    Strategy metadata is stored as JSON in the strategy_metadata
+    column; rejection_reason stays clean (None while PENDING).
     """
     _validate_bps(cost_bps, slippage_bps)
     if plan.action == "HOLD":
@@ -288,7 +325,8 @@ def create_pending_bridge_order(
             executed_price=None,
             order_value=plan.budget if plan.action == "BUY" else None,
             status=PENDING_STATUS,
-            rejection_reason=json.dumps({
+            rejection_reason=None,
+            strategy_metadata=json.dumps({
                 "strategy_id": strategy_id, "params": params or {},
                 "cost_bps": float(cost_bps), "slippage_bps": float(slippage_bps),
                 "reason": plan.reason,
@@ -350,10 +388,12 @@ def process_pending_bridge_orders(
             if future.empty:
                 continue
             next_bar = future.iloc[0]
-            try:
-                meta = json.loads(order.rejection_reason or "{}")
-            except (TypeError, ValueError):
-                meta = {}
+            meta = parse_strategy_metadata(order)
+            if meta and not getattr(order, "strategy_metadata", None):
+                # Legacy order: migrate metadata to its proper column
+                # and clear the JSON out of rejection_reason.
+                order.strategy_metadata = json.dumps(meta)
+                order.rejection_reason = None
             price = effective_fill_price(
                 order.side, float(next_bar["Open"]),
                 float(meta.get("cost_bps", DEFAULT_COST_BPS)),

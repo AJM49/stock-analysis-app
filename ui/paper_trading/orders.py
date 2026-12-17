@@ -14,6 +14,7 @@ from database import init_database
 from database import get_database_session
 from market_data import get_current_price
 from services.paper_trading_service import execute_market_order
+from services.strategy_paper_bridge import display_rejection_reason
 from services.paper_trading_analytics import calculate_paper_trading_analytics
 from services.paper_portfolio_exposure import calculate_portfolio_exposure
 from services.paper_portfolio_rebalance import calculate_rebalance_plan
@@ -322,7 +323,7 @@ def render_order_history(account_id):
                 "Executed Price": order.executed_price,
                 "Order Value": order.order_value,
                 "Status": order.status,
-                "Rejection Reason": order.rejection_reason,
+                "Rejection Reason": display_rejection_reason(order),
             }
         )
 

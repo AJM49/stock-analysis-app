@@ -163,3 +163,92 @@ def test_equity_comparison_normalizes_and_diverges():
     assert summary["paper_final"] == 105.0
     assert summary["divergence_points"] == -5.0
     assert list(merged.columns) == ["Date", "backtest_equity", "paper_equity"]
+
+
+def test_metadata_round_trip_new_column(session_factory):
+    import json as _json
+
+    from services.strategy_paper_bridge import (
+        display_rejection_reason,
+        parse_strategy_metadata,
+    )
+
+    plan = plan_bridge_order(_state(True), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=0)
+    created = create_pending_bridge_order(
+        1, "SPY", plan, strategy_id="ma_crossover",
+        params={"short_window": 20, "long_window": 50},
+        cost_bps=5, slippage_bps=5, session_factory=session_factory,
+    )
+    assert created["success"] is True
+    session = session_factory()
+    order = session.query(PaperOrder).one()
+    assert order.rejection_reason is None
+    meta = parse_strategy_metadata(order)
+    assert meta["strategy_id"] == "ma_crossover"
+    assert meta["params"] == {"short_window": 20, "long_window": 50}
+    assert _json.loads(order.strategy_metadata)["cost_bps"] == 5.0
+    assert display_rejection_reason(order) is None
+    session.close()
+
+
+def test_legacy_rejection_reason_metadata_still_fills(session_factory):
+    """Order #106 shape: metadata JSON in rejection_reason, column NULL."""
+    import json as _json
+
+    from services.strategy_paper_bridge import display_rejection_reason
+
+    session = session_factory()
+    legacy = PaperOrder(
+        account_id=1, ticker="ANT", side="SELL",
+        order_type="STRATEGY_NEXT_OPEN", quantity=1.0,
+        requested_price=129.22, status="PENDING",
+        rejection_reason=_json.dumps({
+            "strategy_id": "ma_crossover",
+            "params": {"short_window": 20, "long_window": 50},
+            "cost_bps": 5, "slippage_bps": 5,
+            "reason": "Strategy target is flat and a paper position is open.",
+        }),
+        strategy_metadata=None,
+        submitted_at=datetime.now(timezone.utc).replace(tzinfo=None),
+    )
+    session.add(legacy)
+    session.commit()
+    # History display is clean even before the fill.
+    assert display_rejection_reason(legacy) is None
+    session.close()
+
+    calls = []
+
+    def fake_executor(**kwargs):
+        calls.append(kwargs)
+        return {"success": True, "message": "filled"}
+
+    tomorrow = datetime.now(timezone.utc).date() + timedelta(days=1)
+    fills = process_pending_bridge_orders(
+        1, {"ANT": _frame([100.0], start=str(tomorrow))},
+        executor=fake_executor, session_factory=session_factory,
+    )
+    assert len(fills) == 1
+    # SELL fills at next Open minus 10bps friction from legacy metadata.
+    assert fills[0]["fill_price"] == 99.90
+    session = session_factory()
+    order = session.query(PaperOrder).one()
+    assert order.status == "FILLED"
+    assert order.rejection_reason is None
+    assert _json.loads(order.strategy_metadata)["strategy_id"] == "ma_crossover"
+    session.close()
+
+
+def test_display_rejection_reason_keeps_real_rejections():
+    from services.strategy_paper_bridge import display_rejection_reason
+
+    rejected = SimpleNamespace(
+        rejection_reason="Order value exceeds buying power",
+        strategy_metadata=None,
+    )
+    assert display_rejection_reason(rejected) == (
+        "Order value exceeds buying power"
+    )
+    clean = SimpleNamespace(rejection_reason=None, strategy_metadata="{}")
+    assert display_rejection_reason(clean) is None
