@@ -38,6 +38,7 @@ from ui.paper_trading.analytics import render_performance_history, render_portfo
 from ui.paper_trading.orders import render_order_history, render_order_ticket, render_risk_settings, render_trade_history
 from ui.paper_trading.rebalance_execution import render_rebalance_history
 from ui.paper_trading.rebalance_planning import render_portfolio_rebalancing
+from ui.paper_trading.strategy_bridge import render_strategy_bridge
 
 def render_paper_trading_page():
     """Render the complete paper-trading dashboard."""
@@ -97,6 +98,13 @@ def render_paper_trading_page():
 
     render_rebalance_history(
         account_id=account.id,
+    )
+
+    st.divider()
+
+    render_strategy_bridge(
+        account=account,
+        risk_settings=risk_settings,
     )
 
     st.divider()

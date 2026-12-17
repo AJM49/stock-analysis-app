@@ -1,0 +1,165 @@
+"""Strategy-to-paper bridge: signal -> plan -> pending -> next-Open fill."""
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from db.models import Base, PaperOrder
+from services.strategy_paper_bridge import (
+    SignalState,
+    build_equity_comparison,
+    create_pending_bridge_order,
+    effective_fill_price,
+    fill_quantity,
+    latest_signal_state,
+    plan_bridge_order,
+    process_pending_bridge_orders,
+)
+
+
+def _frame(closes, start="2026-01-01"):
+    dates = pd.date_range(start, periods=len(closes), freq="B")
+    return pd.DataFrame({
+        "Date": dates,
+        "Open": closes, "High": closes, "Low": closes,
+        "Close": closes, "Volume": [1000] * len(closes),
+    })
+
+
+def _state(target_long, reference=100.0):
+    return SignalState(
+        latest_signal=0, target_long=target_long,
+        last_event_signal=1 if target_long else -1,
+        last_event_date=None, as_of_date=None,
+        reference_close=reference, bars=10,
+    )
+
+
+def test_latest_signal_state_buy_and_hold_targets_long():
+    state = latest_signal_state(_frame([100.0] * 30), "buy_and_hold")
+    assert state.target_long is True
+    assert state.last_event_signal == 1
+    assert state.latest_signal == 0  # event was on bar 1, latest is hold
+
+
+def test_latest_signal_state_empty_raises():
+    with pytest.raises(ValueError):
+        latest_signal_state(_frame([]), "buy_and_hold")
+
+
+def test_buy_sizing_uses_allocation_of_cash():
+    plan = plan_bridge_order(_state(True), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=0)
+    assert plan.action == "BUY"
+    assert plan.budget == 2_500.0
+    assert plan.quantity == 25.0  # at $100 reference
+
+
+def test_hold_when_target_matches_position():
+    invested = plan_bridge_order(_state(True), cash_balance=10_000,
+                                 allocation_pct=0.25, position_quantity=5)
+    flat = plan_bridge_order(_state(False), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=0)
+    assert invested.action == "HOLD"
+    assert flat.action == "HOLD"  # sell signal, no position -> no order
+
+
+def test_sell_only_when_position_open_sells_whole_position():
+    plan = plan_bridge_order(_state(False), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=7.5)
+    assert plan.action == "SELL"
+    assert plan.quantity == 7.5
+
+
+def test_slippage_and_costs_applied_against_trader():
+    # 5 + 5 bps = 0.10% friction, same model as the backtester.
+    assert effective_fill_price("BUY", 100.0, 5, 5) == 100.10
+    assert effective_fill_price("SELL", 100.0, 5, 5) == 99.90
+    # Same budget buys fewer shares at the effective price.
+    assert fill_quantity("BUY", 2_500.0, 100.10) < 25.0
+    assert fill_quantity("SELL", 7.5, 99.90) == 7.5
+
+
+@pytest.fixture()
+def session_factory():
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine, tables=[PaperOrder.__table__])
+    return sessionmaker(bind=engine)
+
+
+def test_hold_creates_no_order(session_factory):
+    plan = plan_bridge_order(_state(True), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=5)
+    result = create_pending_bridge_order(
+        1, "SPY", plan, strategy_id="buy_and_hold",
+        session_factory=session_factory,
+    )
+    assert result["success"] is False
+    assert result["order_id"] is None
+
+
+def test_pending_buy_fills_at_next_bar_open_not_before(session_factory):
+    plan = plan_bridge_order(_state(True), cash_balance=10_000,
+                             allocation_pct=0.25, position_quantity=0)
+    created = create_pending_bridge_order(
+        1, "SPY", plan, strategy_id="buy_and_hold",
+        session_factory=session_factory,
+    )
+    assert created["success"] is True
+    # Duplicate pending is refused.
+    dupe = create_pending_bridge_order(
+        1, "SPY", plan, strategy_id="buy_and_hold",
+        session_factory=session_factory,
+    )
+    assert dupe["success"] is False
+
+    calls = []
+
+    def fake_executor(**kwargs):
+        calls.append(kwargs)
+        return {"success": True, "message": "filled"}
+
+    today = datetime.now(timezone.utc).date()
+    # Only bars up to today: no fill (never backdated).
+    same_day = _frame([100.0], start=str(today))
+    assert process_pending_bridge_orders(
+        1, {"SPY": same_day}, executor=fake_executor,
+        session_factory=session_factory,
+    ) == []
+    assert calls == []
+
+    # Next bar exists: fill at its Open + 10bps, quantity from budget.
+    tomorrow = today + timedelta(days=1)
+    future = _frame([200.0], start=str(tomorrow))
+    fills = process_pending_bridge_orders(
+        1, {"SPY": future}, executor=fake_executor,
+        session_factory=session_factory,
+    )
+    assert len(fills) == 1
+    assert fills[0]["fill_price"] == 200.20
+    assert calls[0]["quantity"] == round(2_500.0 / 200.20, 6)
+    session = session_factory()
+    order = session.query(PaperOrder).one()
+    assert order.status == "FILLED"
+    assert order.executed_price == 200.20
+    session.close()
+
+
+def test_equity_comparison_normalizes_and_diverges():
+    curve = pd.DataFrame({
+        "Date": pd.date_range("2026-01-01", periods=2, freq="B"),
+        "total_value": [10_000.0, 11_000.0],
+    })
+    snapshots = [
+        SimpleNamespace(snapshot_time=datetime(2026, 1, 1), account_equity=100_000.0),
+        SimpleNamespace(snapshot_time=datetime(2026, 1, 2), account_equity=105_000.0),
+    ]
+    merged, summary = build_equity_comparison(curve, snapshots)
+    assert summary["backtest_final"] == 110.0
+    assert summary["paper_final"] == 105.0
+    assert summary["divergence_points"] == -5.0
+    assert list(merged.columns) == ["Date", "backtest_equity", "paper_equity"]
