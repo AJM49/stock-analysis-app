@@ -151,6 +151,7 @@ def run_refresh(queue: list[str], *, budget: int, fetch_fn, save_fn) -> dict:
         "quota_stopped": False,
         "requests_made": 0,
         "remaining": [],
+        "data_quality": [],
     }
     for index, symbol in enumerate(queue):
         if result["requests_made"] >= budget:
@@ -168,6 +169,13 @@ def run_refresh(queue: list[str], *, budget: int, fetch_fn, save_fn) -> dict:
         if history is None or getattr(history, "empty", True):
             result["errors"].append((symbol, "Provider returned no data."))
             continue
+        # Report-only DQ: flag suspect bars, never block the save.
+        try:
+            from services.data_quality import check_bars
+
+            result["data_quality"].append(check_bars(symbol, history))
+        except Exception:
+            pass
         saved, message = save_fn(symbol, history)
         if saved:
             result["refreshed"].append(symbol)
@@ -267,6 +275,17 @@ def main(argv: list[str] | None = None, *, auto_fill_fn=None) -> int:
           f"{', '.join(skipped_fresh) or 'none'}")
     print(f"Refresh queue ({len(queue)}): {', '.join(queue) or 'empty'}")
     print(f"Budget: {args.budget} provider requests")
+    from services.data_quality import stale_backlog
+
+    backlog = stale_backlog(summary, today=today, stale_days=args.fresh_days)
+    oldest = (
+        f"; oldest {backlog['oldest_ticker']} newest "
+        f"{backlog['oldest_date']}"
+        if backlog["oldest_ticker"] else ""
+    )
+    print(f"Stale backlog: {backlog['stale_count']}/{backlog['total']} "
+          f"tickers stale >{args.fresh_days}d{oldest} "
+          f"(visibility only; budget unchanged)")
 
     prune_candidates = []
     if args.prune_stale_days is not None:
@@ -319,6 +338,18 @@ def main(argv: list[str] | None = None, *, auto_fill_fn=None) -> int:
         print(f"Remaining for next run ({len(result['remaining'])}): "
               f"{', '.join(result['remaining'])}")
     print(f"Requests made: {result['requests_made']}/{args.budget}")
+    from services.data_quality import summarize_reports
+
+    dq = summarize_reports(result.get("data_quality", []))
+    print(f"Data quality: {dq['tickers_checked']} checked, "
+          f"{dq['tickers_flagged']} flagged "
+          f"(duplicates {dq['duplicate_dates']}, non-positive closes "
+          f"{dq['nonpositive_closes']}, zero-volume {dq['zero_volume_days']}, "
+          f"jumps>40% {dq['large_jumps']}, missing trading days "
+          f"{dq['missing_trading_days']}) — report only, nothing blocked")
+    for report in result.get("data_quality", []):
+        if not report.clean:
+            print(f"  DQ {report.summary_line()}")
 
     # New bars may unlock pending strategy orders; fill them now so
     # no manual click is needed. Best-effort: never changes exit code.

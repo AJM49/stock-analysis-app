@@ -43,7 +43,7 @@ COVERAGE_GRACE_DAYS = 10
 class PriceHistory:
     ticker: str
     data: pd.DataFrame
-    source: str  # "cache" | "live" | "none"
+    source: str  # "cache" | "live" | "live:<provider>" | "none"
     as_of: date | None
     fetched_at: datetime
     stale: bool
@@ -122,11 +122,16 @@ def _default_cache_writer(ticker: str, frame: pd.DataFrame) -> Any:
     return save_market_data_cache(ticker, frame)
 
 
-def _default_live_fetcher(ticker: str, period: str) -> pd.DataFrame:
-    import yfinance as yf
+def _default_live_fetcher(ticker: str, period: str):
+    """Failover chain: yfinance -> Alpha Vantage -> Stooq.
 
-    history = yf.Ticker(ticker).history(period=period)
-    return normalize_yfinance_history(history)
+    Returns (frame, provider_label) so provenance names the actual
+    provider. Lazy import: bars_providers imports this module's
+    normalization helpers.
+    """
+    from services.bars_providers import fetch_bars_with_failover
+
+    return fetch_bars_with_failover(ticker, period)
 
 
 class MarketDataGateway:
@@ -157,10 +162,11 @@ class MarketDataGateway:
         if self._cache_is_sufficient(cached, cached_window, window_start, today):
             return self._result(clean, cached_window, "cache", today)
 
-        live = self._fetch_live(clean, period)
+        live, provider = self._fetch_live(clean, period)
         if live is not None and not live.empty:
             self._write_through(clean, cached, live)
-            return self._result(clean, self._clip(live, window_start), "live", today)
+            source = f"live:{provider}" if provider else "live"
+            return self._result(clean, self._clip(live, window_start), source, today)
 
         # Degraded: live failed/empty. Stale cache beats no data.
         if not cached_window.empty:
@@ -186,22 +192,31 @@ class MarketDataGateway:
         except Exception:
             return pd.DataFrame(columns=STANDARD_COLUMNS)
 
-    def _fetch_live(self, ticker: str, period: str) -> pd.DataFrame | None:
+    def _fetch_live(self, ticker: str, period: str):
+        """Return (frame|None, provider|None).
+
+        Injected fetchers may return a bare frame (provider unknown,
+        source "live") or a (frame, provider) tuple.
+        """
         try:
-            frame = self.live_fetcher(ticker, period)
+            fetched = self.live_fetcher(ticker, period)
         except Exception:
-            return None
+            return None, None
+        if isinstance(fetched, tuple):
+            frame, provider = fetched
+        else:
+            frame, provider = fetched, None
         if frame is None or frame.empty:
-            return None
+            return None, None
         try:
             frame = frame.copy()
             frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
             if getattr(frame["Date"].dt, "tz", None) is not None:
                 frame["Date"] = frame["Date"].dt.tz_localize(None)
             frame = frame.dropna(subset=["Date", "Close"])
-            return frame.sort_values("Date").reset_index(drop=True)
+            return frame.sort_values("Date").reset_index(drop=True), provider
         except Exception:
-            return None
+            return None, None
 
     def _write_through(
         self, ticker: str, cached: pd.DataFrame, live: pd.DataFrame
@@ -271,5 +286,5 @@ _default_gateway = MarketDataGateway()
 
 
 def get_price_history(ticker: str, period: str) -> PriceHistory:
-    """Convenience wrapper using the default (DB + yfinance) gateway."""
+    """Convenience wrapper using the default (DB + failover) gateway."""
     return _default_gateway.get_price_history(ticker, period)
