@@ -50,6 +50,7 @@ from ui.portfolio_workspace import render_portfolio_workspace
 from ui.ticker_tape import render_ticker_tape
 from ui.glossary_panel import render_glossary_workspace
 from ui.research_panel import render_research_panel
+from ui.macro_panel import render_macro_strip
 from ui.owner_access import (
     can_trigger_provider_refresh,
     is_owner,
@@ -95,6 +96,7 @@ if workspace == "Diagnostics":
     st.stop()
 
 render_ticker_tape()
+render_macro_strip()
 
 st.sidebar.header("Dashboard Controls")
 

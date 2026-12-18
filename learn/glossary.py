@@ -404,6 +404,38 @@ GLOSSARY: tuple[GlossaryTerm, ...] = (
        "Company profiles show each holding's sector; a portfolio "
        "concentrated in one sector is a rotation bet whether intended "
        "or not."),
+    # -- Macro backdrop ---------------------------------------------------------
+    _t("federal-funds-rate", "Federal Funds Rate", "Macro backdrop",
+       "The overnight interest rate banks charge each other, steered by "
+       "the Federal Reserve. It is the anchor under most other rates: "
+       "raise it and borrowing gets pricier everywhere; cut it and "
+       "money gets cheaper.",
+       "The macro strip on the Research workspace shows the current "
+       "rate (FRED series FEDFUNDS) beside your charts.",
+       "f/federalfundsrate.asp"),
+    _t("inflation", "Inflation (CPI)", "Macro backdrop",
+       "The pace at which everyday prices rise, measured by the "
+       "Consumer Price Index. The year-over-year percentage is the "
+       "headline number: at 3%, a dollar buys about 3% less than a "
+       "year ago.",
+       "The macro strip computes CPI year-over-year from FRED series "
+       "CPIAUCSL — compare it with the fed funds rate to see whether "
+       "policy is tight or loose.",
+       "i/inflation.asp"),
+    _t("unemployment-rate", "Unemployment Rate", "Macro backdrop",
+       "The share of people in the labor force who want work but do "
+       "not have it. It tends to rise late in a downturn, so markets "
+       "read it as a health check on the economy, not a forecast.",
+       "The macro strip shows the latest reading (FRED series UNRATE) "
+       "with its as-of month.",
+       "u/unemploymentrate.asp"),
+    _t("treasury-yield", "Treasury Yield (10-Year)", "Macro backdrop",
+       "The interest rate the U.S. government pays to borrow for ten "
+       "years, set by bond-market trading. Because it is treated as "
+       "nearly risk-free, it anchors mortgage rates and the discount "
+       "rate behind stock valuations.",
+       "The macro strip shows the 10-year yield (FRED series DGS10) — "
+       "when it jumps, growth-stock multiples usually feel it first."),
 )
 
 _BY_SLUG: dict[str, GlossaryTerm] = {term.slug: term for term in GLOSSARY}
