@@ -49,6 +49,7 @@ from app_metadata import BUILD_LABEL
 from ui.portfolio_workspace import render_portfolio_workspace
 from ui.ticker_tape import render_ticker_tape
 from ui.glossary_panel import render_glossary_workspace
+from ui.research_panel import render_research_panel
 from ui.owner_access import (
     can_trigger_provider_refresh,
     is_owner,
@@ -314,6 +315,8 @@ try:
     render_price_chart(history, ticker, quote=quote)
 
     render_risk_dashboard(history, ticker)
+
+    render_research_panel(ticker)
 
 except Exception as error:
     st.error("Unexpected app error: " + str(error))
