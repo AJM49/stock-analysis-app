@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from math import isfinite
 import re
 
 import pandas as pd
 from sqlalchemy import text
 
+from core.market_clock import et_today
 from core.price_freshness import latest_dated_close
 from core.provider_errors import is_provider_quota_error
 from core.ticker import is_valid_ticker_format
@@ -110,7 +111,9 @@ def pending_portfolio_tickers(portfolio_df, earlier: dict[str, PriceRefresh]) ->
 
 def refresh_portfolio_prices(portfolio_df, *, earlier=None, today: date | None = None) -> dict[str, PriceRefresh]:
     """Try at most five affected tickers; stop on a limit or missing key."""
-    today = today or datetime.now(UTC).date()
+    # Market-date semantics: ET, not server UTC (evening ET is
+    # already tomorrow in UTC).
+    today = today or et_today()
     if portfolio_df is None or portfolio_df.empty or "Ticker" not in portfolio_df:
         return {}
     results = {} if earlier is None else dict(earlier)

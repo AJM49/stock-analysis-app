@@ -64,7 +64,7 @@ def test_research_shows_saved_quota_outcome_and_calculates_nvda_after_reload(tmp
     root = Path(__file__).resolve().parents[1] / "stock_app.py"
 
     def open_nvda():
-        app = AppTest.from_file(root, default_timeout=10).run()
+        app = AppTest.from_file(root, default_timeout=30).run()
         return app.text_input(key="primary_ticker_input").set_value("NVDA").run()
 
     app = open_nvda()

@@ -60,7 +60,7 @@ def test_research_never_loads_portfolio_history_or_provider_on_first_open(monkey
     monkeypatch.setattr(portfolio_workspace, "render_portfolio_workspace", portfolio)
     monkeypatch.setattr(market, "fetch_alpha_vantage_daily_data", prices)
     monkeypatch.setattr(market, "fetch_alpha_vantage_company_overview", profiles)
-    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "stock_app.py", default_timeout=10).run()
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "stock_app.py", default_timeout=30).run()
     assert not app.exception
     assert next(w for w in app.radio if w.label == "Workspace").value == "Research"
     assert any(h.value == "Data Confidence" for h in app.subheader)

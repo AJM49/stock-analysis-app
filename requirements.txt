@@ -1,18 +1,17 @@
-# Rebuild for V1.5.2 NVDA SEC valuation and fundamentals status.
-# Rebuild for V1.5.1 Portfolio price coverage.
-# Rebuild for V1.5 SEC-backed AAPL earnings.
-# Rebuild for V1.4.3 owner account confirmation.
-# Rebuild for V1.4.2 sign-in diagnostics.
-# Rebuild the runtime for V1.4 workspace and query changes.
-# SEC statements are fetched by the standalone importer.
-# V1.3 uses the deployed PostgreSQL driver for the SEC snapshot cache.
-# Psycopg 3 is required by the deployed PostgreSQL connection.
-streamlit[auth]>=1.42
-pandas
-plotly
-SQLAlchemy
-psycopg2-binary
-psycopg[binary]
-requests
-python-dotenv
-yfinance
+# Pinned ranges (Phase 5 hardening, 2026-12-17): floors are versions the
+# suite is tested against; caps block surprise major-version breaks.
+# Upgrade cadence: review monthly — bump one package at a time, run the
+# full suite on Python 3.11 + 3.12, push, watch Streamlit rebuild.
+# Both Postgres drivers stay: a bare postgresql:// URL uses SQLAlchemy's
+# default psycopg2 dialect, while a postgresql+psycopg:// secret URL uses
+# psycopg 3 — which one prod uses depends on the secret, so neither is
+# provably unused. Removing one requires checking the DATABASE_URL secret.
+streamlit[auth]>=1.42,<2.0
+pandas>=2.2,<4.0
+plotly>=5.0,<8.0
+SQLAlchemy>=2.0,<3.0
+psycopg2-binary>=2.9,<3.0
+psycopg[binary]>=3.2,<4.0
+requests>=2.32,<3.0
+python-dotenv>=1.0,<2.0
+yfinance>=1.0,<2.0

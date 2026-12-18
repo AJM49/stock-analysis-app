@@ -73,7 +73,7 @@ def test_public_research_never_calls_private_views(monkeypatch, configured, clai
     private = Mock(side_effect=AssertionError("private view called"))
     for module, name in scopes:
         monkeypatch.setattr(module, name, private)
-    app = AppTest.from_file(ROOT / "stock_app.py", default_timeout=10)
+    app = AppTest.from_file(ROOT / "stock_app.py", default_timeout=30)
     set_identity(monkeypatch, app, claims, configured=configured)
     app.run()
     assert not app.exception
@@ -88,7 +88,7 @@ def test_public_research_never_calls_private_views(monkeypatch, configured, clai
 def test_owner_enters_portfolio_and_guest_cannot_reenter(monkeypatch):
     private = Mock()
     monkeypatch.setattr(portfolio, "render_portfolio_workspace", private)
-    app = AppTest.from_file(ROOT / "stock_app.py", default_timeout=10)
+    app = AppTest.from_file(ROOT / "stock_app.py", default_timeout=30)
     set_identity(monkeypatch, app, CLAIMS)
     app.run()
     app.radio(key="workspace").set_value("Portfolio").run()

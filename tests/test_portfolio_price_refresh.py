@@ -131,3 +131,14 @@ def test_cache_write_failure_is_not_reported_as_updated(monkeypatch):
     result = refresh.refresh_portfolio_prices(positions("AAPL"), today=TODAY)["AAPL"]
     assert result.status == "Cache write failed"
     assert "sensitive" not in result.detail
+
+
+def test_refresh_defaults_to_et_today_not_server_utc(monkeypatch):
+    # Evening ET is already tomorrow in UTC; the market-date default must
+    # come from the ET market clock, not the server clock.
+    monkeypatch.setattr(refresh, "et_today", lambda: TODAY)
+    monkeypatch.setattr(refresh, "fetch_alpha_vantage_daily_data",
+                        Mock(return_value=(history(TODAY, 110), None)))
+    monkeypatch.setattr(refresh, "append_portfolio_prices", Mock(return_value=1))
+    result = refresh.refresh_portfolio_prices(positions("AAPL"))["AAPL"]
+    assert result.status == "Updated"

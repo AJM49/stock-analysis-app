@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sys
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +35,9 @@ def get_age_days(last_fetched: datetime | None) -> int | None:
     if last_fetched is None:
         return None
 
-    return (datetime.now() - last_fetched).days
+    # last_fetched is stored naive UTC (db utc_now); compare in UTC
+    # so age math is identical on the UTC server and an ET laptop.
+    return (datetime.now(UTC).replace(tzinfo=None) - last_fetched).days
 
 
 def get_status(age_days: int | None) -> str:

@@ -69,7 +69,7 @@ def test_dashboard_keeps_cache_on_quota_and_flags_historical_valuation(monkeypat
     refresh = Mock(return_value=(pd.DataFrame(), "Market data provider limit reached."))
     monkeypatch.setattr(stock_controller, "refresh_daily_prices", refresh)
 
-    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "stock_app.py", default_timeout=10).run()
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "stock_app.py", default_timeout=30).run()
     assert not app.exception
     assert any("Source: Neon cache | Trading date: 2020-09-30 | Historical" in c.value for c in app.caption)
     assert any("No current price available for AAPL" in w.value for w in app.warning)

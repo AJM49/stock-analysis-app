@@ -27,6 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from core.cache_policy import FRESH_CACHE_DAYS
+from core.market_clock import et_today
 from core.provider_errors import is_provider_quota_error
 
 DEFAULT_BUDGET = 20
@@ -247,7 +248,9 @@ def main(argv: list[str] | None = None, *, auto_fill_fn=None) -> int:
     if args.budget < 0:
         parser.error("--budget must be >= 0")
 
-    today = date.today()
+    # ET-pinned: Actions runs UTC; an evening manual run is already
+    # tomorrow in UTC, which would skew fresh/prune day math.
+    today = et_today()
     try:
         summary, portfolio, watchlist = _load_state()
     except Exception as error:  # DB unreachable etc. — hard failure.
